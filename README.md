@@ -12,6 +12,8 @@
 >
 > - <https://github.com/xplorer2716/OberheimXpanderMidiSpec>
 >
+> The [releases](https://github.com/xplorer2716/OberheimXpanderMidiSpec/releases) hold this document in PDF, and the viewer for Windows.
+>
 > This document and example source code are released under the GPL V3.0 license.
 >
 > [*https://github.com/xplorer2716*](https://github.com/xplorer2716) *– April 2024*
@@ -622,7 +624,7 @@ This message may only be used in multi patch mode when a single voice is current
 | --- | --- | --- |
 | F0H<br>F7H | 10H<br>0ddd dddd<br>0ccc cccc<br>&lt;data&gt; | System exclusive. Oberheim I.D. number<br>Device number: Xpander = 02H<br>Command byte 1 : Display control command<br>**05H** = Xpander<br>**06H** = Matrix-12<br>00H = display control off<br>01H : &lt;disposition&gt;: 80 bytes of ASCII data follows<br>02H = display on<br>ASCII data<br>End of System Exclusive status byte (EOX) |
 
-This message will cas the receiving unit to display up to 80 characters of ASCII in the center two displays. All characters must be in the range 20H-5FH (space to underscore). The data is written into a separate buffer which is then displayed. Each message rewrites the buffer starting at the first character so that if fewer than 80 characters are written, data from a previous message may appear in the display. If no text is sent before the EOX in a <disposition>=1 message, the entire previous contents of the message buffer will be displayed.
+This message will cas the receiving unit to display up to 80 characters of ASCII in the center two displays. All characters must be in the range 20H-5FH (space to underscore). The data is written into a separate buffer which is then displayed. Each message rewrites the buffer starting at the first character so that if fewer than 80 characters are written, data from a previous message may appear in the display. If no text is sent before the EOX in a `<disposition>`=1 message, the entire previous contents of the message buffer will be displayed.
 
 ### Store
 
@@ -642,7 +644,7 @@ In multi mode, the effect depends on what is actively selected: If a multi patch
 | --- | --- | --- |
 | F0H<br>F7H | 10H<br>0ddd dddd<br>**0AH**<br>00H<br>&lt;data&gt; | System exclusive. Oberheim I.D. number<br>Device number: Xpander = 02H<br>Command byte .1 : Page edit follows<br>[&lt;id&gt; 00 &lt;rot_lo&gt; &lt;rot_hi&gt; &lt;val_lo&gt; &lt;val_hi&gt;]<br>&lt;id&gt;:<br>= 00H - 05H for actions on with top buttons.<br>= 08H - 0DH for actions on with bottom buttons.<br>= 18H - 1DH for actions on rotary encoders.<br>&lt;rot&gt; (8 bit value in two bytes, MS bit in d0 of second byte) : amount that a rotary switch has been turned as an 8 bit, 2's complement number.<br>&lt;val&gt; (same as &lt;rot&gt;): value for controller as 8 bit 2Us complement number. Note that flags (e.g. VCO2 Sync) have a value of 0 or 1.<br>End of System Exclusive status byte (EOX) |
 
-In the special case when a modulation is cleared from the modulation routings page on the Matrix-12, <id> is 0AH, and <val> is 3FH.
+In the special case when a modulation is cleared from the modulation routings page on the Matrix-12, `<id>` is 0AH, and `<val>` is 3FH.
 
 ### Page and Subpage select
 
@@ -666,7 +668,7 @@ This sets the Master Transpose of the unit.
 | --- | --- | --- |
 | F0H<br>F7H | 10H<br>0ddd dddd<br>**0DH**<br>&lt;id_lo&gt;<br>&lt;id_hi&gt; | System exclusive. Oberheim I.D. number<br>Device number: Xpander = 02H<br>Command byte 1 : Programmer mode switches<br>&lt;id&gt; (8 bit quantity in two bytes) as follows:<br>SINGLE 01H (01H 00H)<br>MULTI 02H (02H 00H)<br>1/7 04H (04H 00H)<br>2/8 08H (08H 00H)<br>3/9 10H (10H 00H)<br>4/10 20H (20H 00H)<br>5/11 40H (40H 00H)<br>6/12 80H (00H 01H)<br>End of System Exclusive status byte (EOX) |
 
-Note that pressing several (Patch Edit) buttons simultaneously produces an <id> that is the inclusive OR of the appropriate bits.
+Note that pressing several (Patch Edit) buttons simultaneously produces an `<id>` that is the inclusive OR of the appropriate bits.
 
 (Note: if you wish, that changing from SINGLE to MULTI mode or vice-versa generates a report of the pedal and lever controller values. Power-On generates reports of the pedal positions only. Invoking the "OBERHEIM" patch via STORE-CLEAR generates controller values and a jump to the VCO1 page.)
 
