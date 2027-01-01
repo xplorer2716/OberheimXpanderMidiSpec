@@ -18,10 +18,19 @@
 
 This document assumes familiarity with the MIDI 1.0 specification and the operation of the Xpander (or Matrix-12). Unless otherwise stated, all specifications and references to Xpander apply to both Xpander and Matrix-12. For further information on the Xpander refer to the 0berheim Xpander Owner's Manual (Part number 950036).
 
+What was added on 01/01/2027 says how far it can be trusted:
+
+- **measured**: seen on one Xpander, on 12/30/2026 and 01/01/2027, by setting values on its panel and reading its dumps, or by sending messages to it. Nothing was measured on a Matrix-12: a measure made on the Xpander is not a statement about the Matrix-12.
+- **documented**: written in the original specification or in an owner's manual.
+- **assumed**: deduced from an untested structure. To be checked before any use.
+
+A statement without any of these words comes from the earlier versions of this document.
+
 # Change log
 
 | Date | Change |
 | --- | --- |
+| 01/01/2027 | Multi patches of the Xpander, measured on one instrument: [bulk data format](#multi-patch-of-the-xpander), [messages and delays](#multi-mode-messages-and-delays). Corrections:<br>- the multi patch structure of the Xpander was wrong: it has no detune, and it holds the single patch of each voice and the name;<br>- page 105 is also sent by the Xpander, page 18 is 12H (not 2H);<br>- ECHO also concerns system exclusive messages.<br>Layout tables of the single patch and of the assumed Matrix-12 multi patch. Viewer 2.0, renamed `XpanderPatchViewer` (formerly `XpanderSinglePatchViewer`): multi patches, synthesis, new display. |
 | 09/05/2026 | Corrected the Up/Down (0EH) data byte: documented as a bit field, actually two discrete byte values (04H/08H) per the Xplorer reference implementation. |
 | 09/04/2026 | Convert to Markdown format |
 | 05/27/2024 | Minor updates |
@@ -107,12 +116,19 @@ This document assumes familiarity with the MIDI 1.0 specification and the operat
     - [Modulation edit follows](#modulation-edit-follows-1)
     - [Card select (Matrix-12 only)](#card-select-matrix-12-only)
 - [PAGE NUMBER DEFINITION](#page-number-definition)
+- [MULTI MODE: MESSAGES AND DELAYS](#multi-mode-messages-and-delays)
+  - [Selecting a multi patch or the single patch of a voice](#selecting-a-multi-patch-or-the-single-patch-of-a-voice)
+  - [Storing](#storing)
+  - [Editing](#editing)
+  - [Dumps and requests](#dumps-and-requests)
+  - [Delays](#delays)
+  - [Differences of the Matrix-12](#differences-of-the-matrix-12)
 - [BULK DATA FORMAT (C/C++ programming language)](#bulk-data-format-cc-programming-language)
+  - [Single patch](#single-patch)
+  - [Multi patch of the Xpander](#multi-patch-of-the-xpander)
+  - [Multi patch of the Matrix-12](#multi-patch-of-the-matrix-12)
   - [Source code](#source-code)
-    - [XpanderSysEx.h](#xpandersysexh)
-    - [XpanderSysExViewer.cpp](#xpandersysexviewercpp)
-    - [XpanderSysExViewer.README.txt](#xpandersysexviewerreadmetxt)
-  - [Demo application: XpanderSysExViewer](#demo-application-xpandersysexviewer)
+  - [Demo application: XpanderPatchViewer](#demo-application-xpanderpatchviewer)
 - [DECIMAL/HEXADECIMAL/BINARY CONVERSION TABLE (unsigned values)](#decimalhexadecimalbinary-conversion-table-unsigned-values)
 
 # XPANDER OVERVIEW
@@ -180,6 +196,8 @@ The MIDI Enables page allows selection of which information is transmitted and r
 The XMITCV option (Xpander only), when selected, converts all Control voltage/Gate information received at the back of the Xpander into MIDI Note On/Note Off information. When CV POLY is selected, the CV information is transmitted on the Basic Channel. When CV MONO is selected, the CV information is transmitted on consecutive MIDI channels starting with the Basic Channel.
 
 The ECHO option allows the Xpander to function as a mixer, accumulating commands appearing at its MIDI input (excepting system exclusive commands), combining them with locally generated data (including system exclusive and converted CVs), and re-transmitting them to its MIDI output.
+
+*Measured on an Xpander:* with ECHO on, system exclusive messages come back too: each page select, mode switch and program change is sent back unchanged, and each page edit is answered by `F0 10 02 0A 00 F7`, without content. With ECHO off, nothing comes back. Requests of patches are answered in both cases.
 
 The CONTROL option determines whether "Channel Pitch Bend", "Channel Pressure", and "Channel Controller" information is accepted from MIDI.
 
@@ -390,7 +408,7 @@ Control changes which are received for controllers assigned to Pressure, Lever 1
 
 ## Program Change (Status = 1100nnnn / CxH)
 
-Program change messages received on the Basic channel will select that patch number. If the machine is in Multi patch mode, a multi patch will be selected. If in Single mode, a single patch will be selected. If in Patch edit mode, all selected voices will receive that single patch.
+Program change messages received on the Basic channel will select that patch number. If the machine is in Multi patch mode, a multi patch will be selected. If in Single mode, a single patch will be selected. If in Patch edit mode, all selected voices will receive that single patch. See [the consequences in multi mode](#selecting-a-multi-patch-or-the-single-patch-of-a-voice).
 
 ## Channel Pressure (Status = 1101nnnn / DxH)
 
@@ -587,6 +605,8 @@ On receipt of this message the data is stored into patch memory at the specified
 
 Receipt of this message causes the entire contents of the Xpander or Matrix-12 to be dumped in a series of Program Data Dump Follows messages. The patches are dumped in sequential ascending order, first single patches, then multi patches. Each patch is sent as a separate complete SysEx message bracketed by F0H-F7H. The contents of the edit buffer are not affected.
 
+*Measured on an Xpander:* the request `F0 10 02 02 00 F7` gives 200 messages, 52200 bytes: 100 single patches of 399 bytes, then 100 multi patches of 123 bytes. In the backup examined, each group goes from 99 down to 0, not in ascending order: read the program number of each message, do not count them.
+
 ### Copy
 
 | Status | Data bytes | Description |
@@ -613,7 +633,7 @@ Store the current edit buffer (single or multi) into the specified patch locatio
 
 In single patch mode this will always store the current edit buffer into a single patch location.
 
-In multi mode, the effect depends on what is actively selected: If a multi patch is selected, then the multi patch edit buffer will be stored. But if a single voice within a multi-patch is selected, that voice's edit buffer will be stored as a single patch.
+In multi mode, the effect depends on what is actively selected: If a multi patch is selected, then the multi patch edit buffer will be stored. But if a single voice within a multi-patch is selected, that voice's edit buffer will be stored as a single patch. *Measured on an Xpander*, see [Storing](#storing).
 
 ### Page edit follows
 
@@ -691,7 +711,7 @@ The messages generated are identical in SINGLE, MULTI, and Reselecting single vo
 | 15 | FH | Load All |
 | 16 | 10H | Load One |
 | 17 | 11H | Load Single |
-| 18 | 2H | Load Multi |
+| 18 | 12H | Load Multi |
 | 19 | 13H | Load Chain |
 | 20 | 14H | Start Load |
 | 21 | 15H | Load Global |
@@ -739,9 +759,102 @@ The messages generated are identical in SINGLE, MULTI, and Reselecting single vo
 | 102 | 66H | Zone Mode(Xp) |
 | 103 | 67H | Volume |
 | 104 | 68H | VIB |
-| 105 | 69H | Name(M12) |
-| 106 | 6AH | Detune |
+| 105 | 69H | Name(M12), Misc (Xp) |
+| 106 | 6AH | Detune (M12) |
 | 107 | 6BH | Mod Routings |
+
+- Page 105 was given for the Matrix-12 only. *Measured:* the Xpander sends it when MISC is pressed in multi mode, then page 89 for the name.
+- Page 106: the multi patch of the Xpander holds no detune (*measured*); the owner's manual of the Matrix-12 describes one (*documented*).
+- The original list has no page for the sixth Zone of the Matrix-12.
+
+# MULTI MODE: MESSAGES AND DELAYS
+
+Measured on one Xpander, except where said. Messages are in hexadecimal; the two-byte values are described in [Page edit follows](#page-edit-follows-1).
+
+## Selecting a multi patch or the single patch of a voice
+
+A program change has two meanings in multi mode, given by the last [programmer mode switch](#programmer-mode-switches-1):
+
+| Messages | Effect |
+| --- | --- |
+| `F0 10 02 0D 02 00 F7` (MULTI), then `Cn pp` | selects multi patch pp |
+| `F0 10 02 0D 04 00 F7` (PATCH EDIT 1), then `Cn pp` | gives single patch pp to voice 1 of the current multi patch |
+
+The PATCH EDIT switches of voices 1 to 6 are `04 00`, `08 00`, `10 00`, `20 00`, `40 00` and `00 01`. A program that follows the panel must thus remember the last 0DH message.
+
+Send MULTI again after the voices, before any other edit or a store.
+
+Pressing MULTI while an edited multi patch is already selected starts a comparison with the stored patch; the Xpander then refuses to store and to change patch until MULTI is pressed again (*documented*, owner's manual of the Xpander; not tried by MIDI).
+
+Edits that are not stored survive a change to SINGLE and back to MULTI. They are lost when the same patch number is selected again.
+
+## Storing
+
+`F0 10 02 07 pp F7` also has two meanings:
+
+- after MULTI, it stores the multi patch in multi patch pp;
+- **with a voice selected, it stores the sound of this voice in single patch pp**, which is overwritten, and this voice then uses single patch pp.
+
+## Editing
+
+Select the page (0BH), then send page edits (0AH). Each of these three forms is accepted for the controls below, except the lag of the vibrato and the name, described after the table:
+
+| Message | Meaning |
+| --- | --- |
+| `F0 10 02 0A 00 <18+c> 00 <rot> 00 00 F7` | knob c turned by rot |
+| `F0 10 02 0A 00 <08+c> 00 00 00 <val> F7` | value itself, by the lower button c |
+| `F0 10 02 0A 00 <18+c> 00 00 00 <val> F7` | value itself, by the knob c |
+
+The panel only sends the **movement** of a knob, with a value of 0: to follow it, a program must know the value before. Sending the value itself does not need it. `<val>` and `<rot>` are signed. A value too low or too high is brought back to the limit (tried on the transpose).
+
+| Page | Subpage | Controls c (0 to 5, from the left) |
+| --- | --- | --- |
+| 96 Transpose, 97 Pan, 98 CV/MIDI, 103 Volume | 0 | 0 to 5: voices 1 to 6 |
+| 104 VIB | 0 | 0 speed, 1 wave, 5 amplitude |
+| 104 VIB | 1 | 1 source for the speed, 2 its amount, 4 source for the amplitude, 5 its amount; lag: upper button 00 |
+| 100 Zone input | 0 | 0, 2, 4: zones 1 to 3 |
+| 101 Zone limits | 0 | 0 and 1, 2 and 3, 4 and 5: low and high limits of zones 1 to 3 |
+| 102 Zone mode | 0 | 0, 2, 4: zones 1 to 3 |
+| 89 Name | 0 | 0 cursor, 2 character |
+
+- Page 99 (ZONE) is the entry of pages 100 to 102.
+- Lag of the vibrato: `F0 10 02 0A 00 00 00 00 00 <val> F7`, 0 or 1, both accepted.
+- The character of the name is changed where the cursor was left. Moving the cursor from outside was not tried. A dump of the whole patch is surer.
+- A zone limit that reaches the other one takes it along: with limits 30 and 60, a low limit of 70 gives 70 and 70.
+- The transpose goes from -36 to +24. The owner's manual of the Xpander says two octaves each way.
+
+## Dumps and requests
+
+- A request (`F0 10 02 00 01 pp F7`) gives the **stored** multi patch, never the edits in progress.
+- A multi patch dump sent to the Xpander is stored at once, without a store command.
+
+## Delays
+
+Time between two messages, tried with two computers, one of them a virtual machine:
+
+| Case | Right | Wrong |
+| --- | --- | --- |
+| After a change of mode (SINGLE, MULTI) followed by a program change, an edit or a store | 250 ms (30 tries of 30, on the virtual machine only) | 100 ms: edits or stores lost, on both computers |
+| PATCH EDIT, program change, MULTI, for each voice in turn | 100 ms (6 of 6) | 50 ms: 5 tries of 6; the program change was taken as a multi patch |
+| Edits, each after the select of its page | 50 ms and 100 ms (100 edits each, on both computers) | 30 ms: 16 wrong values among the 44 edited |
+
+Too short a delay does not only lose edits. During the 100 edits at 30 ms, a **stored** single patch that no message named changed by one value, in each of the two runs. The cause is not known. Keep a backup of the memory while testing.
+
+## Differences of the Matrix-12
+
+Nothing here was checked on a Matrix-12.
+
+| Subject | Xpander (measured) | Matrix-12 (documented) |
+| --- | --- | --- |
+| Device number of a multi patch dump | 02H | 04H; 02H in every other message |
+| Voices | 6 | 12, in two banks chosen by the Card select message (10H) |
+| Zones | 3, pages 99 to 102 | 6, pages 80 to 84 listed for the first five |
+| Source of a voice | Zones 1 to 3, CV 1 to 6, MIDI channels 1 to 16 | Zones 1 to 6, MIDI channels 1 to 16 |
+| Eighth position of the pan | DIR, the output of the voice | OFF; the output of the voice with an optional kit |
+| Detune of each voice | none | -31 to +31, a quarter tone each way |
+| Transpose | -36 to +24 | -36 to +24 |
+| Options of a zone | none | MIDI in, MIDI out, voice rob, keyboard, controllers |
+| Request of all the patches | 02H 00H | 02H 01H |
 
 # BULK DATA FORMAT (C/C++ programming language)
 
@@ -751,217 +864,178 @@ Unused bits are sometimes set in uploads, so it is wise to mask out the unused b
 
 Different ways are used to represent negative numbers depending on the parameters. See the implementation hereafter for details.
 
+In the tables below, "value" means such a pair of bytes: `(first & 7FH) | ((second & 01H) << 7)`. Values are numbered from 0, after the six bytes of the header.
+
+## Single patch
+
+`F0 10 02 01 00 <program> <392 bytes> F7`: 399 bytes, 196 values. The dump is the same for the Xpander and the Matrix-12 (*documented*): it does not tell which one sent it.
+
+| Values | Content |
+| --- | --- |
+| 0-11 | VCO 1, VCO 2: frequency, detune (signed 8 bits), pulse width, volume, fixed modulations (bit 0 KEYBD, 1 LAG, 2 LEV1, 3 VIB), waves (bit 0 TRI, 1 SAW, 2 PULSE, 3 SYNC, 4 NOISE) |
+| 12-17 | VCF: frequency, resonance, mode (0 to 14), VCA 1, VCA 2, fixed modulations |
+| 18-22 | FM amplitude, FM destination (0 VCO1, 1 VCF), lag input, lag rate, lag mode (bit 0 LEGATO, 1 EXPO, 2 EQUAL TIME) |
+| 23-57 | LFO 1 to 5: speed, retrigger mode, lag, wave, retrigger point, sampled source, amplitude |
+| 58-97 | ENV 1 to 5: flags, LFO trigger, delay, attack, decay, sustain, release, amplitude |
+| 98-115 | TRACK 1 to 3: input, points 1 to 5 |
+| 116-127 | RAMP 1 to 4: rate, flags, LFO trigger |
+| 128-187 | 20 modulations: source, amount (bits 0-5), sign (bit 6) and quantize (bit 7), destination. An entry whose source is above 26 or destination above 46 is not used |
+| 188-195 | Name, 8 ASCII characters |
+
+The names of the codes are in `XpanderSysEx.h`.
+
+## Multi patch of the Xpander
+
+`F0 10 02 01 01 <program> <116 bytes> F7`: 123 bytes, 58 values. *Measured*: two multi patches were set by hand on the panel, then read in the dump. For the lists, several choices were read and the order of the others was seen on the screen.
+
+| Values | Content | Possible values |
+| --- | --- | --- |
+| 0-5 | Transpose, voices 1 to 6 | -36 to +24 semitones, signed 8 bits |
+| 6-11 | Volume, voices 1 to 6 | 0 to 63 |
+| 12-17 | Pan, voices 1 to 6 | 0 LEFT, 1 LF2, 2 LF1, 3 MID, 4 RT1, 5 RT2, 6 RIGHT, 7 DIR (output of the voice) |
+| 18 | Vibrato speed | 0 to 63 |
+| 19 | Vibrato lag | 0 off, 1 on |
+| 20 | Vibrato wave | 0 TRIANGLE, 1 UP SAW, 2 DOWN SAW, 3 SQUARE, 4 RANDOM, 5 NOISE |
+| 21 | Vibrato amplitude | 0 to 63 |
+| 22, 23 | Source moving the speed, the amplitude | 0 OFF, 1 LEV2, 2 PED2 |
+| 24, 25 | Amount for the speed, for the amplitude | 0 to 63 |
+| 26-31 | CV/MIDI: source of voices 1 to 6 | 0-2 Zones 1 to 3, 3-8 CV 1 to 6, 9-24 MIDI channels 1 to 16 |
+| 32-34 | Input of zones 1 to 3 | 0-15 MIDI channels 1 to 16, 16 OMNI |
+| 35-40 | Limits: low then high, zone after zone | 0 to 127 |
+| 41-43 | Mode of zones 1 to 3 | 0 ROTATE, 1 REASSIGN, 2 RESET, 3 UNI-LOW, 4 UNI-HIGH, 5 UNI-LAST |
+| 44-49 | Single patch of voices 1 to 6 | 0 to 99 |
+| 50-57 | Name, 8 characters | ASCII 32 to 95 |
+
+The structure given until version 1.2 of `XpanderSysEx.h`, as an untested comment, was wrong: it had a detune for each voice, which the Xpander does not send, and it had neither the single patches nor the name.
+
+A multi patch that was never programmed may hold any value, out of these ranges too: in the memory examined, all 100 multi patches did, with single patch 127 or limits in the wrong order. Check every value before using it as an index.
+
+## Multi patch of the Matrix-12
+
+**Assumed, never checked.** Only the device number is *documented*: `F0 10 04 01 01 <program> <data> F7`. The table is the untested structure of the original comments, which would give 219 bytes, 106 values. The structure given beside it for the Xpander was wrong, and this one has no place for the single patch of each voice, so the real dump is probably different.
+
+| Values | Content |
+| --- | --- |
+| 0-29 | Voices 1 to 6: transpose, volume, pan, detune, source, 6 values each |
+| 30-59 | Voices 7 to 12: the same |
+| 60-67 | Vibrato, in the order of the Xpander |
+| 68-97 | Zones 1 to 6: input, low limit, high limit, mode, options |
+| 98-105 | Name |
+
+The source would be 0-5 for Zones 1 to 6 and 6-21 for MIDI channels 1 to 16. The order of the bits of the zone options is not known.
+
+If you own a Matrix-12, a dump of all its patches with what its screen shows for one multi patch would settle the question.
+
 ## Source code
 
-Complete commented source code for Microsoft Visual Studio 2022 is provided in the archive containing this document (see the SysExImplementation folder).
+The folder `src/XpanderPatchViewer` holds commented example code, in portable C++17 without any dependency, published under the GNU General Public License V3. It was kept simple so that it can be translated into another language.
 
-This source code was kept as simple as possible so it could be easily translated into another programming language. It is published under the GNU General Public License V3.
+| File | Content |
+| --- | --- |
+| `XpanderSysEx.h`, `XpanderSysEx.cpp` | constants, value names, structures, decoding of the dumps. Start here |
+| `PatchAnalysis.h`, `PatchAnalysis.cpp` | what a multi patch means: who plays what, splits, layers, single patches used |
+| `PatchPrinter.h`, `PatchPrinter.cpp` | display |
+| `XpanderPatchViewer.cpp` | command line |
+| `tests` | tests of the decoding, with the two multi patches set by hand on an Xpander |
 
-### XpanderSysEx.h
-
-This file contains the bit masks, values, and structures for the single patch data.
-
-### XpanderSysExViewer.cpp
-
-This is a demo application using the XpanderSysEx.h file. Look in this file to see how values are extracted from SysEx file.
-
-### XpanderSysExViewer.README.txt
-
-You should read this file first.
-
-## Demo application: XpanderSysExViewer
-
-This command line utility dumps in a human readable format the content of a single patch raw SysEx file. To run this software, open a command prompt with the following command line:
-```
-C:\>XpanderSinglePatchViewer [your\_raw\_sysex\_file]
-```
-Where [your\_raw\_sysex\_file] is the file you want to dump.
-
-If you specify a Multi patch sysex file, all single patches of the bank will be dumped, but not the multi patch data itself. This will be implemented in the next revision of this document.
-
-For a single patch sysex file, the output will be similar to the following :
+Build it with the solution `XpanderPatchViewer.sln` (Visual Studio 2022), or with CMake, which also builds the tests. From the folder of `CMakeLists.txt`:
 
 ```text
-Program type:    00h
-Program number:  3Bh (59)
-NAME:   JUMP
----------------------------
-VCO1.freq:       00h        0
-VCO1.detune:     00h        0
-VCO1.pw:         1Fh       31
-VCO1.vol:        3Fh       63
-VCO1.mod:        0Eh       14 : LAG LEV_1 VIB
-VCO1.wave:       03h        3 : TRI SAW
----------------------------
-VCO2.freq:       00h        0
-VCO2.detune:     11h       17
-VCO2.pw:         1Fh       31
-VCO2.vol:        3Fh       63
-VCO2.mod:        0Eh       14 : LAG LEV_1 VIB
-VCO2.wave:       06h        6 : SAW PULSE
----------------------------
-VCF.freq:        49h       73
-VCF.res:         00h        0
-VCF.mode:        01h        1 : LOW_2
-VCF.vca1:        3Fh       63
-VCF.vca2:        00h        0
-VCF.mod:         04h        4 : LEV_1
----------------------------
-FMLAG.amp        00h        0
-FMLAG.dest:      01h        1 : VCF_FREQ
-FMLAG.lag_in:    00h        0 : KBD
-FMLAG.lag_rate:  02h        2
-FMLAG.lag_mode:  01h        1 : LEGATO
----------------------------
-LFO[1].speed:    1Ch       28
-LFO[1].trg_mod:  00h        0 : OFF
-LFO[1].lag:      00h        0 :
-LFO[1].wave:     00h        0 : TRIANGLE
-LFO[1].retrig:   00h        0
-LFO[1].sample    00h        0 : KBD
-LFO[1].amp:      3Fh       63
----------------------------
-LFO[2].speed:    39h       57
-LFO[2].trg_mod:  00h        0 : OFF
-LFO[2].lag:      00h        0 :
-LFO[2].wave:     00h        0 : TRIANGLE
-LFO[2].retrig:   00h        0
-LFO[2].sample    00h        0 : KBD
-LFO[2].amp:      00h        0
----------------------------
-LFO[3].speed:    30h       48
-LFO[3].trg_mod:  00h        0 : OFF
-LFO[3].lag:      00h        0 :
-LFO[3].wave:     00h        0 : TRIANGLE
-LFO[3].retrig:   00h        0
-LFO[3].sample    00h        0 : KBD
-LFO[3].amp:      3Fh       63
----------------------------
-LFO[4].speed:    30h       48
-LFO[4].trg_mod:  00h        0 : OFF
-LFO[4].lag:      00h        0 :
-LFO[4].wave:     00h        0 : TRIANGLE
-LFO[4].retrig:   00h        0
-LFO[4].sample    00h        0 : KBD
-LFO[4].amp:      3Fh       63
----------------------------
-LFO[5].speed:    0Dh       13
-LFO[5].trg_mod:  00h        0 : OFF
-LFO[5].lag:      00h        0 :
-LFO[5].wave:     00h        0 : TRIANGLE
-LFO[5].retrig:   00h        0
-LFO[5].sample    00h        0 : KBD
-LFO[5].amp:      3Fh       63
----------------------------
-ENV[1].flags:    84h      132 : MULTI FREERUN
-ENV[1].lfo_trg:  00h        0 : LFO1
-ENV[1].delay:    11h       17
-ENV[1].attck:    08h        8
-ENV[1].decay:    07h        7
-ENV[1].sustain:  17h       23
-ENV[1].rel:      17h       23
-ENV[1].amp:      12h       18
----------------------------
-ENV[2].flags:    04h        4 : MULTI
-ENV[2].lfo_trg:  00h        0 : LFO1
-ENV[2].delay:    00h        0
-ENV[2].attck:    00h        0
-ENV[2].decay:    00h        0
-ENV[2].sustain:  3Fh       63
-ENV[2].rel:      09h        9
-ENV[2].amp:      3Fh       63
----------------------------
-ENV[3].flags:    04h        4 : MULTI
-ENV[3].lfo_trg:  00h        0 : LFO1
-ENV[3].delay:    00h        0
-ENV[3].attck:    0Fh       15
-ENV[3].decay:    00h        0
-ENV[3].sustain:  3Fh       63
-ENV[3].rel:      19h       25
-ENV[3].amp:      3Fh       63
----------------------------
-ENV[4].flags:    84h      132 : MULTI FREERUN
-ENV[4].lfo_trg:  00h        0 : LFO1
-ENV[4].delay:    00h        0
-ENV[4].attck:    00h        0
-ENV[4].decay:    00h        0
-ENV[4].sustain:  3Fh       63
-ENV[4].rel:      00h        0
-ENV[4].amp:      3Fh       63
----------------------------
-ENV[5].flags:    84h      132 : MULTI FREERUN
-ENV[5].lfo_trg:  00h        0 : LFO1
-ENV[5].delay:    00h        0
-ENV[5].attck:    07h        7
-ENV[5].decay:    00h        0
-ENV[5].sustain:  3Fh       63
-ENV[5].rel:      09h        9
-ENV[5].amp:      3Fh       63
----------------------------
-TRACK[1].input:  00h        0 : KBD
-TRACK[1].points:            60,63,25,56,54
----------------------------
-TRACK[2].input:  00h        0 : KBD
-TRACK[2].points:            0,15,31,47,63
----------------------------
-TRACK[3].input:  00h        0 : KBD
-TRACK[3].points:            0,15,31,47,63
----------------------------
-RAMP[1].rate:    1Fh       31
-RAMP[1].flags:   00h        0 :
-RAMP[1].lfotrg:  00h        0 : LFO1
----------------------------
-RAMP[2].rate:    1Fh       31
-RAMP[2].flags:   00h        0 :
-RAMP[2].lfotrg:  00h        0 : LFO1
----------------------------
-RAMP[3].rate:    1Fh       31
-RAMP[3].flags:   00h        0 :
-RAMP[3].lfotrg:  00h        0 : LFO1
----------------------------
-RAMP[4].rate:    1Fh       31
-RAMP[4].flags:   00h        0 :
-RAMP[4].lfotrg:  00h        0 : LFO1
----------------------------
-MOD[01]: ENV2 modulates RMP2, amount 63
----------------------------
-MOD[02]: ENV5 modulates TRK2, amount 60
----------------------------
-MOD[03]: LFO2 modulates KBD, amount 58
----------------------------
-MOD[04]: LFO2 modulates RVEL, amount 58
----------------------------
-MOD[05]: PRES modulates ENV2, amount 41
----------------------------
-MOD[06]: PED1 modulates SINGLE, amount 55
----------------------------
-MOD[07]: ENV1 modulates RMP2, amount 0
----------------------------
-MOD[08]: LFO1 modulates PRES, amount 52
----------------------------
-MOD[09]: LFO1 modulates LAG, amount -52
----------------------------
-MOD[10]: ENV3 modulates KBD, amount 13
----------------------------
-MOD[11]: UNUSED ENTRY
----------------------------
-MOD[12]: UNUSED ENTRY
----------------------------
-MOD[13]: UNUSED ENTRY
----------------------------
-MOD[14]: UNUSED ENTRY
----------------------------
-MOD[15]: UNUSED ENTRY
----------------------------
-MOD[16]: UNUSED ENTRY
----------------------------
-MOD[17]: UNUSED ENTRY
----------------------------
-MOD[18]: UNUSED ENTRY
----------------------------
-MOD[19]: UNUSED ENTRY
----------------------------
-MOD[20]: UNUSED ENTRY
+cmake -S . -B build
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+```
+
+## Demo application: XpanderPatchViewer
+
+This command line utility shows the content of a raw SysEx file: single patches, multi patches of an Xpander or a Matrix-12, in any number and order. Other messages are skipped and counted, truncated or damaged ones are reported.
+
+```text
+XpanderPatchViewer FILE [options]
+
+  --list          one entry for each patch, then the synthesis
+  --summary       the synthesis only
+  --single N      single patch N in full (0 to 99, can be given several times)
+  --multi N       multi patch N in full, then each single patch it uses
+  --no-singles    with --multi: without the single patches it uses
+  --all           every patch in full, then the synthesis
+  --no-color      no colours (also: NO_COLOR variable, or output to a file)
+  --help          this text
+```
+
+Without option, a file of a few patches is shown in full, a larger one as a list and a synthesis. The MIDI 1.0 specification calls note 60 the middle C and gives no octave number: the viewer shows the number, and names it C4, as in scientific pitch notation. Other programs, Xplorer among them, name it C3.
+
+A multi patch of a Matrix-12 is recognised by its device number and decoded with the assumed layout, under a warning. If its size is another one, its values are shown without decoding.
+
+Output for one of the two multi patches set by hand:
+
+```text
+== MULTI 01 "ABCDEFGH" for Xpander =================================================================
+  VOICE  SINGLE PATCH          PLAYED BY    TRANSPOSE  VOLUME  PAN
+    1    01 (not in this file) Zone 1              +1      11  [O------] LEFT
+    2    22 (not in this file) Zone 3              +2      12  [-O-----] LF2
+    3    23 (not in this file) CV 1                +3      13  [--O----] LF1
+    4    24 (not in this file) CV 6                -1      14  [---O---] MID
+    5    25 (not in this file) MIDI ch 1           -2      15  [----O--] RT1
+    6    26 (not in this file) MIDI ch 16          -3      16  [-----O-] RT2
+  ZONE   INPUT        LOW NOTE    HIGH NOTE   MODE       VOICES
+    1    MIDI ch 1    30 (F#1)    40 (E2)     ROTATE     1
+    2    MIDI ch 5    50 (D3)     60 (C4)     ROTATE     none
+    3    OMNI         70 (A#4)    80 (G#5)    ROTATE     2
+  VIBRATO         SQUARE, speed 41 (moved by LEV2, amount 20), amplitude 42 (moved by PED2, amount
+                  30), lag on
+  IN SHORT
+    Zone 1        voice 1, MIDI channel 1, notes 30 (F#1) to 40 (E2), ROTATE
+    Zone 3        voice 2, any MIDI channel, notes 70 (A#4) to 80 (G#5), ROTATE
+    CV 1          voice 3, played by the CV input
+    CV 6          voice 4, played by the CV input
+    MIDI ch 1     voice 5, MIDI channel 1, all notes
+    MIDI ch 16    voice 6, MIDI channel 16, all notes
+    Split         Zone 1 + Zone 3: each its own notes
+    Layer         Zone 1 + MIDI ch 1: play together on notes 30 (F#1) to 40 (E2)
+    Layer         Zone 3 + MIDI ch 1: play together on notes 70 (A#4) to 80 (G#5)
+    Layer         Zone 3 + MIDI ch 16: play together on notes 70 (A#4) to 80 (G#5)
+    Silent zones  2 (no voice)
+
+== SYNTHESIS =======================================================================================
+  File            123 bytes, 1 system exclusive message
+  Synthesizer     Xpander, told by the multi patches
+  Multi patches   1: 1 for Xpander, 0 for Matrix-12
+                  valid: M01
+  Singles missing 6 used but not in this file: S01 S22-S26
+  Skipped         nothing
+```
+
+Output for a single patch:
+
+```text
+== SINGLE 99 "OBERHEIM" (Xpander or Matrix-12) =====================================================
+  VCO      FREQ  DETUNE    PW   VOL   WAVES                     FREQ FOLLOWS
+   1         12       0    31    63   SAW                       KEYBD LEV1 VIB
+   2         12       0    31    63   SAW                       KEYBD LEV1 VIB
+  VCF      FREQ     RES  VCA1  VCA2   MODE                      FREQ FOLLOWS
+             48       0    63     0   4 POLE LOW                KEYBD LEV1
+  FM              amplitude 0, to VCO1
+  LAG             input KBD, rate 10, LINEAR
+  LFO     SPEED     AMP   WAVE              LAG   RETRIGGER
+   1         56      63   TRIANGLE          off   OFF
+   2         56      63   TRIANGLE          off   OFF
+   3         56      63   TRIANGLE          off   OFF
+   4         56      63   TRIANGLE          off   OFF
+   5         56      63   TRIANGLE          off   OFF
+  ENV  DELAY ATTACK  DECAY SUSTAIN RELEASE   AMP   MODE
+   1      0      0      0      63       0    63   SINGLE
+   2      0      0      0      63       0    63   SINGLE
+   3      0      0      0      63       0    63   SINGLE
+   4      0      0      0      63       0    63   SINGLE
+   5      0      0      0      63       0    63   SINGLE
+  TRACK   INPUT   POINTS 1 TO 5              RAMP    RATE   MODE
+   1        KBD     0  15  31  47  63         1        31   SINGLE
+   2        KBD     0  15  31  47  63         2        31   SINGLE
+   3        KBD     0  15  31  47  63         3        31   SINGLE
+                                              4        31   SINGLE
+  MODULATIONS: 2 of 20 (source > destination, amount)
+   ENV1 > VCF_FRQ   +32            ENV2 > VCA2_VOL  +63
 ```
 
 # DECIMAL/HEXADECIMAL/BINARY CONVERSION TABLE (unsigned values)

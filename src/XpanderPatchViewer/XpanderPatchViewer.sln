@@ -3,7 +3,7 @@ Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio 2013
 VisualStudioVersion = 12.0.30723.0
 MinimumVisualStudioVersion = 10.0.40219.1
-Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "XpanderSinglePatchViewer", "XpanderSinglePatchViewer\XpanderSinglePatchViewer.vcxproj", "{33EBAC5F-A657-4BFC-B158-32F6650904E4}"
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "XpanderPatchViewer", "XpanderPatchViewer\XpanderPatchViewer.vcxproj", "{33EBAC5F-A657-4BFC-B158-32F6650904E4}"
 EndProject
 Global
 	GlobalSection(TeamFoundationVersionControl) = preSolution
@@ -11,9 +11,9 @@ Global
 		SccEnterpriseProvider = {4CA58AB2-18FA-4F8D-95D4-32DDF27D184C}
 		SccTeamFoundationServer = https://xplorereditor.visualstudio.com/defaultcollection
 		SccLocalPath0 = .
-		SccProjectUniqueName1 = XpanderSinglePatchViewer\\XpanderSinglePatchViewer.vcxproj
-		SccProjectName1 = XpanderSinglePatchViewer
-		SccLocalPath1 = XpanderSinglePatchViewer
+		SccProjectUniqueName1 = XpanderPatchViewer\\XpanderPatchViewer.vcxproj
+		SccProjectName1 = XpanderPatchViewer
+		SccLocalPath1 = XpanderPatchViewer
 	EndGlobalSection
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Win32 = Debug|Win32
