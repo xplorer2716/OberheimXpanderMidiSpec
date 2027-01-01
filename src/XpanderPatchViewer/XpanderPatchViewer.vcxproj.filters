@@ -11,6 +11,9 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="HtmlExport.cpp">
+      <Filter>sources</Filter>
+    </ClCompile>
     <ClCompile Include="PatchAnalysis.cpp">
       <Filter>sources</Filter>
     </ClCompile>
@@ -25,6 +28,9 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="HtmlExport.h">
+      <Filter>headers</Filter>
+    </ClInclude>
     <ClInclude Include="PatchAnalysis.h">
       <Filter>headers</Filter>
     </ClInclude>

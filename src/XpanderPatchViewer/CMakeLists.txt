@@ -18,11 +18,14 @@ else()
   add_compile_options(-Wall -Wextra -Wpedantic -Wshadow -Werror)
 endif()
 
-add_library(XpanderPatches STATIC XpanderSysEx.cpp PatchAnalysis.cpp PatchPrinter.cpp)
+add_library(XpanderPatches STATIC XpanderSysEx.cpp PatchAnalysis.cpp PatchPrinter.cpp HtmlExport.cpp)
 target_include_directories(XpanderPatches PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
 add_executable(XpanderPatchViewer XpanderPatchViewer.cpp)
 target_link_libraries(XpanderPatchViewer PRIVATE XpanderPatches)
+
+# The page used by the option --html
+include(report/report.cmake)
 
 enable_testing()
 add_executable(XpanderSysExTests tests/XpanderSysExTests.cpp)

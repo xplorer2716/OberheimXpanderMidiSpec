@@ -98,12 +98,14 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="HtmlExport.cpp" />
     <ClCompile Include="PatchAnalysis.cpp" />
     <ClCompile Include="PatchPrinter.cpp" />
     <ClCompile Include="XpanderPatchViewer.cpp" />
     <ClCompile Include="XpanderSysEx.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="HtmlExport.h" />
     <ClInclude Include="PatchAnalysis.h" />
     <ClInclude Include="PatchPrinter.h" />
     <ClInclude Include="XpanderSysEx.h" />

@@ -419,9 +419,6 @@ void printSingle(const Output& output, const SinglePatch& patch) {
 
 // "22 "STRINGS"", with the name if the file holds this single patch
 static std::string singleOfVoice(const MultiVoice& voice, const SysExFile& file) {
-	if (voice.singlePatch == SINGLE_NOT_KNOWN) {
-		return "not known";
-	}
 	if (voice.singlePatch > PROGRAM_MAX) {
 		return "?" + std::to_string(voice.singlePatch);
 	}
@@ -543,9 +540,8 @@ void printMulti(const Output& output, const MultiPatch& multi, const SysExFile& 
 	printTitle(output, "MULTI " + programName("", multi.program) + " \"" + readable(multi.name) + "\" for "
 		+ synthName(multi.synth));
 	if (multi.synth == Synth::Matrix12) {
-		printWarning(output, "UNVERIFIED LAYOUT. No real Matrix-12 multi patch dump was available: this decoding "
-			"follows the untested structure of the original specification and may be wrong. That structure has no "
-			"place for the single patch of each voice, and the order of the bits of the zone options is not known.");
+		printWarning(output, "UNVERIFIED LAYOUT. It fits one file of unknown origin, but was never checked on an "
+			"instrument: some settings may be wrong. The order of the bits of the zone options is not known.");
 	}
 	const bool isValid = multi.problems.empty();
 	if (!isValid) {
@@ -594,12 +590,7 @@ static void printSingleList(const Output& output, const SysExFile& file) {
 static void printMultiLine(const Output& output, const MultiPatch& multi) {
 	std::string singles;
 	for (const MultiVoice& voice : multi.voices) {
-		if (voice.singlePatch != SINGLE_NOT_KNOWN) {
-			addWord(singles, programName("", voice.singlePatch));
-		}
-	}
-	if (singles.empty()) {
-		singles = "not known";
+		addWord(singles, programName("", voice.singlePatch));
 	}
 	std::fprintf(output.file, "  %s %-10s%-11s%s\n", programName("", multi.program).c_str(),
 		readable(multi.name).c_str(), synthName(multi.synth).c_str(), singles.c_str());

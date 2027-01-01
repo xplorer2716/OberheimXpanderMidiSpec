@@ -19,7 +19,8 @@
 // Start here. This file describes what a patch holds. XpanderSysEx.cpp, to
 // read next, turns the bytes of a .syx file into these structures.
 // The other files only use the result: PatchAnalysis (what a multi patch
-// means), PatchPrinter (display), XpanderPatchViewer (command line).
+// means), PatchPrinter (display), HtmlExport (web page), XpanderPatchViewer
+// (command line).
 //
 // The README.md of the repository gives the same format as tables:
 // https://github.com/xplorer2716/OberheimXpanderMidiSpec
@@ -29,7 +30,10 @@
 // - a MULTI patch gives a single patch to each voice, and says which notes play
 //   which voice. It holds the numbers of the single patches, not their sound.
 //
-// CURRENT VERSION IS: 2.0
+// CURRENT VERSION IS: 2.1
+// 2.1
+// - Matrix-12 multi patches have 118 values, not 106: they hold the single
+//   patch of each voice
 // 2.0
 // - multi patches: Xpander (layout measured on one instrument) and
 //   Matrix-12 (layout ASSUMED, never checked against a real dump)
@@ -61,7 +65,7 @@
 
 const int SINGLE_VALUE_COUNT = 196;			// 399 bytes in all
 const int XPANDER_MULTI_VALUE_COUNT = 58;	// 123 bytes in all
-const int MATRIX12_MULTI_VALUE_COUNT = 106;	// 219 bytes in all, ASSUMED
+const int MATRIX12_MULTI_VALUE_COUNT = 118;	// 243 bytes in all
 
 //============================================================================
 // NAMES OF THE VALUES
@@ -278,8 +282,6 @@ const int NOTE_MAX = 127;
 const int PROGRAM_MAX = 99;
 const int ZONE_INPUT_OMNI = 16;	// 0 to 15 are the MIDI channels 1 to 16
 
-const int SINGLE_NOT_KNOWN = -1;
-
 // What plays a voice: a zone, a control voltage input (Xpander only), or
 // directly a MIDI channel
 enum class SourceKind { Zone, ControlVoltage, MidiChannel, Invalid };
@@ -295,7 +297,7 @@ struct MultiVoice {
 	int detune;			// Matrix-12 only: 0 for the Xpander, which has none
 	int sourceValue;	// as in the dump
 	VoiceSource source;	// what this value means
-	int singlePatch;	// 0 to 99, or SINGLE_NOT_KNOWN for a Matrix-12
+	int singlePatch;	// 0 to 99
 };
 
 // A zone plays its voices with the notes of one MIDI channel, or of all of

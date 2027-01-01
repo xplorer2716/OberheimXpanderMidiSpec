@@ -18,7 +18,7 @@
 
 This document assumes familiarity with the MIDI 1.0 specification and the operation of the Xpander (or Matrix-12). Unless otherwise stated, all specifications and references to Xpander apply to both Xpander and Matrix-12. For further information on the Xpander refer to the 0berheim Xpander Owner's Manual (Part number 950036).
 
-What was added on 01/01/2027 says how far it can be trusted:
+What was added since 01/01/2027 says how far it can be trusted:
 
 - **measured**: seen on one Xpander, on 12/30/2026 and 01/01/2027, by setting values on its panel and reading its dumps, or by sending messages to it. Nothing was measured on a Matrix-12: a measure made on the Xpander is not a statement about the Matrix-12.
 - **documented**: written in the original specification or in an owner's manual.
@@ -30,6 +30,7 @@ A statement without any of these words comes from the earlier versions of this d
 
 | Date | Change |
 | --- | --- |
+| 01/02/2027 | Multi patch of the Matrix-12: 243 bytes, not 219. It holds the single patch of each voice ([layout](#multi-patch-of-the-matrix-12), not checked on an instrument). Order of the patches in a full dump: no longer given as ascending. Viewer 2.1: option `--html`, which makes a web page. |
 | 01/01/2027 | Multi patches of the Xpander, measured on one instrument: [bulk data format](#multi-patch-of-the-xpander), [messages and delays](#multi-mode-messages-and-delays). Corrections:<br>- the multi patch structure of the Xpander was wrong: it has no detune, and it holds the single patch of each voice and the name;<br>- page 105 is also sent by the Xpander, page 18 is 12H (not 2H);<br>- ECHO also concerns system exclusive messages.<br>Layout tables of the single patch and of the assumed Matrix-12 multi patch. Viewer 2.0, renamed `XpanderPatchViewer` (formerly `XpanderSinglePatchViewer`): multi patches, synthesis, new display. |
 | 09/05/2026 | Corrected the Up/Down (0EH) data byte: documented as a bit field, actually two discrete byte values (04H/08H) per the Xplorer reference implementation. |
 | 09/04/2026 | Convert to Markdown format |
@@ -603,9 +604,9 @@ On receipt of this message the data is stored into patch memory at the specified
 | --- | --- | --- |
 | F0H<br>F7H | 10H<br>0ddd dddd<br>**02H**<br>01H | System exclusive. Oberheim I.D. number<br>Device number: Xpander = 02H<br>Command byte 1: All data dump request<br>Command byte 2 Multi patch data (Matrix-12)<br>End of System Exclusive status byte (EOX |
 
-Receipt of this message causes the entire contents of the Xpander or Matrix-12 to be dumped in a series of Program Data Dump Follows messages. The patches are dumped in sequential ascending order, first single patches, then multi patches. Each patch is sent as a separate complete SysEx message bracketed by F0H-F7H. The contents of the edit buffer are not affected.
+Receipt of this message causes the entire contents of the Xpander or Matrix-12 to be dumped in a series of Program Data Dump Follows messages. The single patches are dumped first, then the multi patches. Each patch is sent as a separate complete SysEx message bracketed by F0H-F7H. The contents of the edit buffer are not affected.
 
-*Measured on an Xpander:* the request `F0 10 02 02 00 F7` gives 200 messages, 52200 bytes: 100 single patches of 399 bytes, then 100 multi patches of 123 bytes. In the backup examined, each group goes from 99 down to 0, not in ascending order: read the program number of each message, do not count them.
+*Measured on an Xpander:* the request `F0 10 02 02 00 F7` gives 200 messages, 52200 bytes: 100 single patches of 399 bytes, then 100 multi patches of 123 bytes. In the backup examined, each group goes from 99 down to 0. Earlier versions of this document gave an ascending order: read the program number of each message, do not count them.
 
 ### Copy
 
@@ -912,7 +913,7 @@ A multi patch that was never programmed may hold any value, out of these ranges 
 
 ## Multi patch of the Matrix-12
 
-**Assumed, never checked.** Only the device number is *documented*: `F0 10 04 01 01 <program> <data> F7`. The table is the untested structure of the original comments, which would give 219 bytes, 106 values. The structure given beside it for the Xpander was wrong, and this one has no place for the single patch of each voice, so the real dump is probably different.
+**Assumed, never checked on an instrument.** Only the device number is *documented*: `F0 10 04 01 01 <program> <236 bytes> F7`: 243 bytes, 118 values. Values 0 to 97 come from an untested structure of the original comments. That structure had no single patches; their place, and the place of the name, were read in a single `.syx` file of unknown origin, which holds other messages besides the patches. The values of its 100 multi patches all stay within the ranges of this table, but no setting was changed on a Matrix-12 to confirm the meaning of a value.
 
 | Values | Content |
 | --- | --- |
@@ -920,7 +921,8 @@ A multi patch that was never programmed may hold any value, out of these ranges 
 | 30-59 | Voices 7 to 12: the same |
 | 60-67 | Vibrato, in the order of the Xpander |
 | 68-97 | Zones 1 to 6: input, low limit, high limit, mode, options |
-| 98-105 | Name |
+| 98-109 | Single patch of voices 1 to 12 |
+| 110-117 | Name, 8 characters |
 
 The source would be 0-5 for Zones 1 to 6 and 6-21 for MIDI channels 1 to 16. The order of the bits of the zone options is not known.
 
@@ -935,6 +937,8 @@ The folder `src/XpanderPatchViewer` holds commented example code, in portable C+
 | `XpanderSysEx.h`, `XpanderSysEx.cpp` | what a patch holds, then the decoding of the dumps. Start here |
 | `PatchAnalysis.h`, `PatchAnalysis.cpp` | what a multi patch means: who plays what, splits, layers, single patches used |
 | `PatchPrinter.h`, `PatchPrinter.cpp` | display |
+| `HtmlExport.h`, `HtmlExport.cpp` | the decoded patches as JSON, put in the web page. Written for speed, not as an example |
+| `report` | the web page: all its look, diagrams and charts, in HTML, CSS and JavaScript |
 | `XpanderPatchViewer.cpp` | command line |
 | `tests` | tests of the decoding, with the two multi patches set by hand on an Xpander |
 
@@ -946,26 +950,57 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
+On Windows, `build.bat` does the first two steps. Only the CMake build makes `report.html`, the page that the option `--html` needs next to the program. It downloads the libraries of the page once; without network, the rest is built all the same.
+
 ## Demo application: XpanderPatchViewer
 
 This command line utility shows the content of a raw SysEx file: single patches, multi patches of an Xpander or a Matrix-12, in any number and order. Other messages are skipped and counted, truncated or damaged ones are reported.
 
 ```text
 XpanderPatchViewer FILE [options]
-
-  --list          one entry for each patch, then the synthesis
-  --summary       the synthesis only
-  --single N      single patch N in full (0 to 99, can be given several times)
-  --multi N       multi patch N in full, then each single patch it uses
-  --no-singles    with --multi: without the single patches it uses
-  --all           every patch in full, then the synthesis
-  --no-color      no colours (also: NO_COLOR variable, or output to a file)
-  --help          this text
 ```
+
+`FILE` is the `.syx` file to read, one at a time. It is never modified. The options can come before or after it.
+
+| Option | Effect |
+| --- | --- |
+| none | every patch in full if the file holds 7 patches or less, else the same as `--list` |
+| `--list` | the name of each single patch, one line for each valid multi patch, then the synthesis |
+| `--summary` | the synthesis only: what the file holds, which single patches are used, what was skipped or damaged |
+| `--all` | every patch in full, then the synthesis |
+| `--single N` | single patch `N` in full, 0 to 99. Can be given several times |
+| `--multi N` | multi patch `N` in full, then each single patch it uses. Can be given several times, and with `--single` |
+| `--no-singles` | with `--multi`: without the single patches it uses |
+| `--html` | makes a web page instead of the text (see below) |
+| `--no-color` | no colours. They are also off if the variable `NO_COLOR` is set, or if the output goes to a file |
+| `--help` | the list of the options |
+
+If several options ask for different displays, only the first of this order counts: `--help`, `--html`, `--single` and `--multi`, `--all`, `--list`, `--summary`.
+
+```text
+XpanderPatchViewer backup.syx                     the list and the synthesis
+XpanderPatchViewer backup.syx --single 47         single patch 47
+XpanderPatchViewer backup.syx --multi 1 --multi 2 --no-singles
+XpanderPatchViewer backup.syx --all > backup.txt  everything, in a text file
+XpanderPatchViewer backup.syx --html              the web page backup.html
+```
+
+The program returns 0, or 1 if an option is wrong, if the file cannot be read, if a patch asked for is not in it, if no patch could be decoded (except with `--html`), or if the web page cannot be written.
 
 Without option, a file of a few patches is shown in full, a larger one as a list and a synthesis. The MIDI 1.0 specification calls note 60 the middle C and gives no octave number: the viewer shows the number, and names it C4, as in scientific pitch notation. Other programs, Xplorer among them, name it C3.
 
 A multi patch of a Matrix-12 is recognised by its device number and decoded with the assumed layout, under a warning. If its size is another one, its values are shown without decoding.
+
+`--html` writes the page in the folder of `FILE`, with the same name and the extension `.html`. A page that is already there is replaced. On Windows, the page is then opened in the browser, unless the output of the program goes to a file. The program needs `report.html` in its own folder (see [Source code](#source-code)).
+
+The page is a single file that works without network. It starts with a dark theme; a button changes it. It has:
+
+- an overview: the whole memory, which single patches the multi patches use, what modulates what, the filters;
+- for each single patch: a diagram of its signal and modulations, its envelopes, LFOs, tracking generators and ramps, and the patches with the closest settings. A modulator that is not used is pale;
+- for each multi patch: a diagram from the notes to the single patches, its zones on a keyboard, its voices;
+- a map in 3D where patches with close settings are close, with the list of those that are the same, and an atlas of the envelopes.
+
+The page includes [Apache ECharts](https://echarts.apache.org) (Apache-2.0), [elkjs](https://github.com/kieler/elkjs) (EPL-2.0) and [three.js](https://threejs.org) (MIT).
 
 Output for one of the two multi patches set by hand:
 

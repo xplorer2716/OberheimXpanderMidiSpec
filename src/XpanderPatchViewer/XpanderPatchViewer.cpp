@@ -22,7 +22,9 @@
 // Latest version of this source code can be found here:
 // https://github.com/xplorer2716/OberheimXpanderMidiSpec
 //
-// CURRENT VERSION IS: 2.0
+// CURRENT VERSION IS: 2.1
+// 2.1
+// - option --html: the patches as a web page
 // 2.0
 // - multi patches (Xpander, Matrix-12 with an unverified layout), synthesis
 // - new display, command line options, portable C++17
@@ -35,6 +37,7 @@
 // - first release
 //============================================================================
 
+#include "HtmlExport.h"
 #include "PatchPrinter.h"
 #include "XpanderSysEx.h"
 
@@ -48,6 +51,7 @@
 #ifdef _WIN32
 #include <io.h>
 #include <windows.h>
+#include <shellapi.h>
 #else
 #include <unistd.h>
 #endif
@@ -65,6 +69,8 @@ static const char* const HELP =
 	"  --multi N       multi patch N in full, then each single patch it uses\n"
 	"  --no-singles    with --multi: without the single patches it uses\n"
 	"  --all           every patch in full, then the synthesis\n"
+	"  --html          a web page next to FILE, with the extension .html, then opens it (Windows\n"
+	"                  only, and not if the output goes to a file)\n"
 	"  --no-color      no colours (also: NO_COLOR variable, or output to a file)\n"
 	"  --help          this text\n"
 	"\n"
@@ -76,6 +82,7 @@ struct Options {
 	bool showList = false;
 	bool showSummary = false;
 	bool showAll = false;
+	bool makeHtml = false;
 	std::vector<int> singles;	// numbers given with --single
 	std::vector<int> multis;	// numbers given with --multi
 	bool withSinglesOfMultis = true;
@@ -111,6 +118,9 @@ static std::string readOptions(int argc, char* argv[], Options& options) {
 		}
 		else if (argument == "--all") {
 			options.showAll = true;
+		}
+		else if (argument == "--html") {
+			options.makeHtml = true;
 		}
 		else if (argument == "--no-singles") {
 			options.withSinglesOfMultis = false;
@@ -183,6 +193,47 @@ static bool loadFile(const std::string& fileName, std::vector<unsigned char>& by
 	while (stream.get(character)) {
 		bytes.push_back(static_cast<unsigned char>(character));
 	}
+	return true;
+}
+
+// The folder of this program, with its last separator. Empty if it is not known.
+static std::string programFolder(const char* firstArgument) {
+	std::string path = firstArgument;
+#ifdef _WIN32
+	char buffer[MAX_PATH];	// the first argument may be only a name, without folder
+	const DWORD length = GetModuleFileNameA(nullptr, buffer, MAX_PATH);
+	if (length > 0 && length < MAX_PATH) {
+		path = buffer;
+	}
+#endif
+	return path.substr(0, path.find_last_of("/\\") + 1);
+}
+
+// "folder/patches.syx" gives "patches.syx"
+static std::string withoutFolder(const std::string& fileName) {
+	return fileName.substr(fileName.find_last_of("/\\") + 1);
+}
+
+// Writes the web page next to the file. Returns false if it fails.
+static bool makeHtmlPage(const SysExFile& file, const std::string& fileName, const std::string& folder) {
+	std::string pageName = fileName;
+	const std::size_t dot = pageName.rfind('.');
+	if (dot != std::string::npos && dot > fileName.size() - withoutFolder(fileName).size()) {
+		pageName = pageName.substr(0, dot);
+	}
+	pageName += ".html";
+
+	const std::string error = writeHtml(folder + "report.html", pageName, toJson(file, withoutFolder(fileName)));
+	if (!error.empty()) {
+		std::fprintf(stderr, "Error: %s.\n", error.c_str());
+		return false;
+	}
+	std::printf("Web page: %s\n", pageName.c_str());
+#ifdef _WIN32
+	if (_isatty(_fileno(stdout)) != 0) {	// someone is there to see it
+		ShellExecuteA(nullptr, "open", pageName.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+	}
+#endif
 	return true;
 }
 
@@ -265,6 +316,13 @@ int main(int argc, char* argv[]) {
 	output.file = stdout;
 	output.useColours = options.useColours && canUseColours();
 	std::printf("Oberheim Xpander / Matrix-12 patch viewer: %s\n", options.fileName.c_str());
+
+	if (options.makeHtml) {
+		if (makeHtmlPage(file, options.fileName, programFolder(argv[0]))) {
+			return EXIT_SUCCESS;
+		}
+		return EXIT_FAILURE;
+	}
 
 	if (!options.singles.empty() || !options.multis.empty()) {
 		if (showChosenPatches(output, file, options)) {

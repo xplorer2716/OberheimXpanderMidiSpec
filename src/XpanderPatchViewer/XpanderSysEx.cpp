@@ -320,9 +320,7 @@ static void checkMulti(MultiPatch& multi) {
 			problems.push_back(name + " source " + std::to_string(voice.sourceValue));
 		}
 		checkValue(problems, name + " detune", voice.detune, DETUNE_MIN, DETUNE_MAX);
-		if (voice.singlePatch != SINGLE_NOT_KNOWN) {
-			checkValue(problems, name + " single patch", voice.singlePatch, 0, PROGRAM_MAX);
-		}
+		checkValue(problems, name + " single patch", voice.singlePatch, 0, PROGRAM_MAX);
 		number++;
 	}
 
@@ -393,13 +391,13 @@ static MultiPatch decodeXpanderMulti(int program, const std::vector<int>& values
 	return multi;
 }
 
-// Reads the 106 values of a multi patch of the Matrix-12.
+// Reads the 118 values of a multi patch of the Matrix-12.
 //
-// WARNING: THIS LAYOUT WAS NEVER CHECKED. Nobody here has seen a real dump of a
-// Matrix-12. The layout comes from an untested structure of the original
-// specification. The same source was wrong for the Xpander. It has no place for
-// the single patch of each voice, though a multi patch must hold it: the real
-// dump is probably different.
+// WARNING: THIS LAYOUT WAS NEVER CHECKED ON AN INSTRUMENT. It fits the ranges of
+// the values of the 100 multi patches of one .syx file of unknown origin.
+// Values 0 to 97 come from an untested structure of the original specification.
+// That structure did not have the single patches: their place, and the place of
+// the name, were read in the file.
 static MultiPatch decodeMatrix12Multi(int program, const std::vector<int>& values) {
 	MultiPatch multi;
 	multi.synth = Synth::Matrix12;
@@ -418,7 +416,7 @@ static MultiPatch decodeMatrix12Multi(int program, const std::vector<int>& value
 		voice.detune = toSigned(values[start + 18]);
 		voice.sourceValue = values[start + 24];
 		voice.source = decodeSource(multi.synth, voice.sourceValue);
-		voice.singlePatch = SINGLE_NOT_KNOWN;
+		voice.singlePatch = values[98 + i];		// values 98 to 109
 		multi.voices.push_back(voice);
 	}
 
@@ -436,7 +434,7 @@ static MultiPatch decodeMatrix12Multi(int program, const std::vector<int>& value
 		multi.zones.push_back(zone);
 	}
 
-	multi.name = readName(values, 98);				// values 98 to 105
+	multi.name = readName(values, 110);				// values 110 to 117
 	checkMulti(multi);
 	return multi;
 }

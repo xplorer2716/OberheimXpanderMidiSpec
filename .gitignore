@@ -378,7 +378,6 @@ FodyWeavers.xsd
 
 # VS Code files for those working on multiple tools
 .vscode/*
-!.vscode/settings.json
 !.vscode/tasks.json
 !.vscode/launch.json
 !.vscode/extensions.json
@@ -398,4 +397,12 @@ FodyWeavers.xsd
 *.sln.iml
 
 # CMake build of the patch viewer
-/src/XpanderPatchViewer/XpanderPatchViewer/build/
+/src/XpanderPatchViewer/build/
+
+# Web pages made by the option --html, next to the .syx files
+*.html
+!/src/XpanderPatchViewer/report/page.html
+
+# Patch files: only those of the tests belong to the repository
+*.syx
+!/src/XpanderPatchViewer/tests/data/*.syx

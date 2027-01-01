@@ -26,6 +26,7 @@
 // it is the one that proves the format of the multi patch.
 //============================================================================
 
+#include "HtmlExport.h"
 #include "PatchAnalysis.h"
 #include "PatchPrinter.h"
 #include "XpanderSysEx.h"
@@ -331,8 +332,8 @@ static void testUnsafeName() {
 }
 
 //============================================================================
-// Matrix-12 multi patch. There is no real dump: this only checks that the program
-// follows the ASSUMED layout, not that this layout is right.
+// Matrix-12 multi patch. Nothing was checked on an instrument: this only checks
+// that the program follows the layout, not that this layout is right.
 //============================================================================
 
 static std::vector<int> makeMatrix12Values() {
@@ -359,6 +360,9 @@ static std::vector<int> makeMatrix12Values() {
 		values.push_back(zone);				// mode
 		values.push_back(19);				// options
 	}
+	for (int voice = 0; voice < 12; voice++) {
+		values.push_back(88 + voice);		// single patch, 88 to 99
+	}
 	for (char character : std::string("M12 TEST")) {
 		values.push_back(character);
 	}
@@ -383,7 +387,8 @@ static void testMatrix12() {
 	checkEqual(multi.voices[6].volume, 30, "voice 7 volume");
 	checkEqual(multi.voices[5].pan, PAN_OUT_OF_MIX, "voice 6 pan");
 	checkEqual(multi.voices[6].detune, -31, "voice 7 detune");
-	checkEqual(multi.voices[0].singlePatch, SINGLE_NOT_KNOWN, "voice 1 single patch");
+	checkEqual(multi.voices[0].singlePatch, 88, "voice 1 single patch");
+	checkEqual(multi.voices[11].singlePatch, 99, "voice 12 single patch");
 	checkSource(multi.voices[11].source, SourceKind::MidiChannel, 16, "source of voice 12");
 	checkEqual(static_cast<int>(multi.zones.size()), 6, "number of zones");
 	checkEqual(multi.zones[5].lowNote, 50, "zone 6 low limit");
@@ -393,8 +398,7 @@ static void testMatrix12() {
 	check(contains(text, "UNVERIFIED LAYOUT"), "the display warns");
 	check(contains(text, "OFF (out of the mix)"), "the last pan position is OFF");
 
-	// A real dump may have another size, for example with the 12 single patches.
-	// It must be shown as it is, not decoded.
+	// A dump of another size must be shown as it is, not decoded
 	for (int i = 0; i < 12; i++) {
 		values.push_back(5);
 	}
@@ -404,7 +408,7 @@ static void testMatrix12() {
 	if (longer.undecoded.size() == 1) {
 		check(longer.undecoded[0].values == values, "the values are kept");
 	}
-	check(contains(display(longer), "243 bytes, 219 expected"), "the sizes are displayed");
+	check(contains(display(longer), "267 bytes, 243 expected"), "the sizes are displayed");
 }
 
 //============================================================================
@@ -465,7 +469,9 @@ static void testDamagedFiles() {
 		for (int i = 0; i < 20; i++) {
 			damaged[std::rand() % size] = static_cast<unsigned char>(std::rand() % 256);
 		}
-		display(decodeFile(damaged));
+		const SysExFile file = decodeFile(damaged);
+		display(file);
+		toJson(file, "damaged");
 	}
 }
 
@@ -567,6 +573,35 @@ static void testColours() {
 	check(withoutColours == plain, "the text is the same with colours");
 }
 
+// The names come from the file: they must not get out of the JSON, nor of the script
+static void testHtml() {
+	std::vector<int> values = makeSingleValues();
+	const std::string name = "</A\"\\\x01 ";
+	for (std::size_t i = 0; i < name.size(); i++) {
+		values[188 + i] = name[i];
+	}
+	values[195] = 200;
+	values[128] = 12;		// modulation 1: ENV1, quantized (128), negative (64), 52, VCF_FRQ
+	values[129] = 128 + 64 + 52;
+	values[130] = 6;
+	const std::string json = toJson(decodeFile(makeDump(0x02, 0x00, 1, values)), "a<b");
+	check(contains(json, "\"title\":\"a\\u003cb\""), "title in the JSON");
+	check(contains(json, "\"name\":\"\\u003c/A\\u0022\\u005c\\u0001 \\u00c8\""), "name in the JSON");
+	check(!contains(json, "<"), "no tag in the JSON");
+	check(contains(json, "{\"source\":\"ENV1\",\"destination\":\"VCF_FRQ\",\"amount\":-52,\"quantized\":true}"),
+		"modulation in the JSON");
+
+	const std::string templateName = "XpanderSysExTests.template.tmp";
+	const std::string pageName = "XpanderSysExTests.page.tmp";
+	std::ofstream(templateName, std::ios::binary) << "before @PATCH_DATA@ after";
+	check(writeHtml(templateName, pageName, "{}").empty(), "the page is written");
+	const Bytes page = loadFile(pageName);
+	check(std::string(page.begin(), page.end()) == "before {} after", "the JSON is in the page");
+	std::remove(pageName.c_str());
+	std::remove(templateName.c_str());
+	check(!writeHtml(templateName, pageName, "{}").empty(), "a missing template is an error");
+}
+
 static void testBackup(const std::string& fileName) {
 	const SysExFile file = decodeFile(loadFile(fileName));
 	checkEqual(file.messageCount, 200, "messages of the backup");
@@ -590,6 +625,7 @@ int main(int argc, char* argv[]) {
 	testAnalysis();
 	testSingleUses();
 	testColours();
+	testHtml();
 	if (argc > 1) {
 		testBackup(argv[1]);
 	}
