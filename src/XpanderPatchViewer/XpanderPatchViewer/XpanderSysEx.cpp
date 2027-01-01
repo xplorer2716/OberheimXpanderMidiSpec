@@ -13,453 +13,571 @@
 //You should have received a copy of the GNU General Public License
 //along with XpanderPatchViewer.
 
-// Decoding of the patch dumps: see XpanderSysEx.h
+//============================================================================
+// DECODING OF THE PATCH DUMPS
+//
+// From the top of the file to the bottom, as the data goes:
+//   1. bytes to values
+//   2. the values of a single patch
+//   3. the values of a multi patch: Xpander, then Matrix-12
+//   4. cutting a file into messages, and choosing what to do with each one
+//
+// EXAMPLE: start of the dump of a single patch
+//   F0 10 02 01 00 63   0C 00  00 00  1F 00  3F 00  0D 00  02 00 ...
+//   F0      start of a system exclusive message
+//   10      Oberheim
+//   02      device: Xpander or Matrix-12, we cannot know which
+//   01      command: a patch follows
+//   00      type: single patch (01 would be a multi patch)
+//   63      program number, 99
+//   0C 00   value 0: frequency of VCO 1, 12 semitones
+//   00 00   value 1: detune of VCO 1, 0
+//   1F 00   value 2: pulse width, 31
+//   3F 00   value 3: volume, 63
+//   0D 00   value 4: 13 = 1 + 4 + 8, it follows keyboard, lever 1 and vibrato
+//   02 00   value 5: saw wave
+//   ... 196 values in all, then F7, end of the message.
+//============================================================================
 
 #include "XpanderSysEx.h"
 
-#include <algorithm>
+// Two functions used everywhere below
 
-namespace xpander {
-
-namespace {
-
-// Reads the values of a dump one after the other, in the order of its layout.
-// The size of the dump is checked before: it never reads past the end.
-class ValueReader {
-public:
-	explicit ValueReader(const std::vector<int>& values) : _values(values) {}
-
-	int next() { return _values.at(_position++); }
-
-	// 8 bits, two's complement
-	int nextSigned() {
-		const int value = next();
-		return value > 127 ? value - 256 : value;
-	}
-
-	std::string nextName() {
-		std::string name;
-		for (std::size_t i = 0; i < NAME_LENGTH; ++i) {
-			name.push_back(static_cast<char>(next()));
-		}
-		return name;
-	}
-
-private:
-	const std::vector<int>& _values;
-	std::size_t _position = 0;
-};
-
-// Lists the values that are out of their range
-class Checker {
-public:
-	explicit Checker(std::vector<std::string>& problems) : _problems(problems) {}
-
-	void check(const std::string& what, int value, Range range) {
-		if (!range.contains(value)) {
-			_problems.push_back(what + " " + std::to_string(value));
-		}
-	}
-
-	template <std::size_t N>
-	void check(const std::string& what, int value, const std::array<const char*, N>& names) {
-		check(what, value, Range{0, static_cast<int>(names.size()) - 1});
-	}
-
-	void checkName(const std::string& name) {
-		const bool isReadable = std::all_of(name.begin(), name.end(), [](char character) {
-			return NAME_RANGE.contains(static_cast<unsigned char>(character));
-		});
-		if (!isReadable) {
-			_problems.push_back("name");
-		}
-	}
-
-private:
-	std::vector<std::string>& _problems;
-};
-
-std::string numbered(const char* what, std::size_t index) {
-	return what + std::to_string(index + 1);
+static int sizeOf(const std::vector<std::string>& names) {
+	return static_cast<int>(names.size());
 }
 
-//----------------------------------------------------------------------------
-// Single patch
-//----------------------------------------------------------------------------
-
-Modulation readModulation(ValueReader& reader) {
-	Modulation modulation{};
-	modulation.source = reader.next();
-	// bits 0-5: amount, bit 6: sign, bit 7: quantize
-	const int packed = reader.next();
-	modulation.amount = (packed & 0x40) != 0 ? -(packed & 0x3F) : packed & 0x3F;
-	modulation.isQuantized = (packed & 0x80) != 0;
-	modulation.destination = reader.next();
-	return modulation;
+std::string nameOf(const std::vector<std::string>& names, int code) {
+	if (code < 0 || code >= sizeOf(names)) {
+		return "?" + std::to_string(code);
+	}
+	return names[code];
 }
 
-void checkSingle(SinglePatch& patch) {
-	Checker checker(patch.problems);
-	checker.check("VCF mode", patch.vcf.mode, FILTER_MODES);
-	checker.check("FM destination", patch.fmLag.fmDestination, FM_DESTINATIONS);
-	checker.check("LAG input", patch.fmLag.lagInput, MODULATION_SOURCES);
-	for (std::size_t i = 0; i < patch.lfos.size(); ++i) {
-		const std::string lfo = numbered("LFO", i);
-		checker.check(lfo + " retrigger mode", patch.lfos[i].retriggerMode, LFO_RETRIGGER_MODES);
-		checker.check(lfo + " wave", patch.lfos[i].wave, LFO_WAVES);
-		checker.check(lfo + " sampled source", patch.lfos[i].sampledSource, MODULATION_SOURCES);
+//============================================================================
+// 1. BYTES TO VALUES
+//============================================================================
+
+// Inside a system exclusive message, a byte cannot be higher than 7F (127): bit 7
+// is kept for the status bytes, such as F0 and F7. But a value of the synthesizer
+// goes up to 255. So each value is sent in two bytes:
+//   first byte:  bits 0 to 6 of the value
+//   second byte: bit 7 of the value, in its bit 0
+// Examples: 2A 00 is 42. 7F 01 is 127 + 128 = 255.
+// The other bits of the second byte are sometimes set: they must be ignored.
+static int joinBytes(unsigned char first, unsigned char second) {
+	int value = first & 0x7F;
+	if ((second & 0x01) != 0) {
+		value = value + 128;
 	}
-	for (std::size_t i = 0; i < patch.envelopes.size(); ++i) {
-		checker.check(numbered("ENV", i) + " LFO trigger", patch.envelopes[i].triggerLfo, LFO_TRIGGER_SOURCES);
-	}
-	for (std::size_t i = 0; i < patch.tracks.size(); ++i) {
-		checker.check(numbered("TRACK", i) + " input", patch.tracks[i].input, MODULATION_SOURCES);
-	}
-	for (std::size_t i = 0; i < patch.ramps.size(); ++i) {
-		checker.check(numbered("RAMP", i) + " LFO trigger", patch.ramps[i].triggerLfo, LFO_TRIGGER_SOURCES);
-	}
-	checker.checkName(patch.name);
+	return value;
 }
 
-SinglePatch decodeSingle(int program, const std::vector<int>& values) {
-	ValueReader reader(values);
-	SinglePatch patch;
-	patch.program = program;
-	for (Vco& vco : patch.vcos) {
-		vco.freq = reader.next();
-		vco.detune = reader.nextSigned();
-		vco.pulseWidth = reader.next();
-		vco.volume = reader.next();
-		vco.fixedModulations = reader.next();
-		vco.waves = reader.next();
-	}
-	patch.vcf.freq = reader.next();
-	patch.vcf.resonance = reader.next();
-	patch.vcf.mode = reader.next();
-	patch.vcf.vca1 = reader.next();
-	patch.vcf.vca2 = reader.next();
-	patch.vcf.fixedModulations = reader.next();
-	patch.fmLag.fmAmp = reader.next();
-	patch.fmLag.fmDestination = reader.next();
-	patch.fmLag.lagInput = reader.next();
-	patch.fmLag.lagRate = reader.next();
-	patch.fmLag.lagMode = reader.next();
-	for (Lfo& lfo : patch.lfos) {
-		lfo.speed = reader.next();
-		lfo.retriggerMode = reader.next();
-		lfo.lag = reader.next();
-		lfo.wave = reader.next();
-		lfo.retriggerPoint = reader.next();
-		lfo.sampledSource = reader.next();
-		lfo.amp = reader.next();
-	}
-	for (Envelope& envelope : patch.envelopes) {
-		envelope.flags = reader.next();
-		envelope.triggerLfo = reader.next();
-		envelope.delay = reader.next();
-		envelope.attack = reader.next();
-		envelope.decay = reader.next();
-		envelope.sustain = reader.next();
-		envelope.release = reader.next();
-		envelope.amp = reader.next();
-	}
-	for (Track& track : patch.tracks) {
-		track.input = reader.next();
-		for (int& point : track.points) {
-			point = reader.next();
-		}
-	}
-	for (Ramp& ramp : patch.ramps) {
-		ramp.rate = reader.next();
-		ramp.flags = reader.next();
-		ramp.triggerLfo = reader.next();
-	}
-	for (Modulation& modulation : patch.modulations) {
-		modulation = readModulation(reader);
-	}
-	patch.name = reader.nextName();
-	checkSingle(patch);
-	return patch;
-}
-
-//----------------------------------------------------------------------------
-// Multi patch
-//----------------------------------------------------------------------------
-
-Vibrato readVibrato(ValueReader& reader) {
-	Vibrato vibrato;
-	vibrato.speed = reader.next();
-	vibrato.lag = reader.next();
-	vibrato.wave = reader.next();
-	vibrato.amp = reader.next();
-	vibrato.speedSource = reader.next();	// the two sources,
-	vibrato.ampSource = reader.next();
-	vibrato.speedAmount = reader.next();	// then the two amounts
-	vibrato.ampAmount = reader.next();
-	return vibrato;
-}
-
-// Layout measured on an Xpander. Voices and zones are stored field by field.
-void readXpanderMulti(ValueReader& reader, MultiPatch& multi) {
-	multi.voices.resize(6);
-	multi.zones.resize(3);
-	for (MultiVoice& voice : multi.voices) { voice.transpose = reader.nextSigned(); }
-	for (MultiVoice& voice : multi.voices) { voice.volume = reader.next(); }
-	for (MultiVoice& voice : multi.voices) { voice.pan = reader.next(); }
-	multi.vibrato = readVibrato(reader);
-	for (MultiVoice& voice : multi.voices) { voice.source = reader.next(); }
-	for (MultiZone& zone : multi.zones) { zone.input = reader.next(); }
-	for (MultiZone& zone : multi.zones) {
-		zone.low = reader.next();
-		zone.high = reader.next();
-	}
-	for (MultiZone& zone : multi.zones) { zone.mode = reader.next(); }
-	for (MultiVoice& voice : multi.voices) { voice.singlePatch = reader.next(); }
-	multi.name = reader.nextName();
-}
-
-// ASSUMED layout: the untested structure of the original specification. No real
-// dump of a Matrix-12 was ever seen here, and the similar structure given for the
-// Xpander was wrong. The single patch of each voice has no place in it, though a
-// multi patch must hold it.
-void readMatrix12Multi(ValueReader& reader, MultiPatch& multi) {
-	constexpr std::size_t VOICES_PER_BANK = 6;
-	multi.voices.resize(2 * VOICES_PER_BANK);
-	multi.zones.resize(6);
-	for (std::size_t first = 0; first < multi.voices.size(); first += VOICES_PER_BANK) {
-		const std::size_t end = first + VOICES_PER_BANK;
-		for (std::size_t i = first; i < end; ++i) { multi.voices[i].transpose = reader.nextSigned(); }
-		for (std::size_t i = first; i < end; ++i) { multi.voices[i].volume = reader.next(); }
-		for (std::size_t i = first; i < end; ++i) { multi.voices[i].pan = reader.next(); }
-		for (std::size_t i = first; i < end; ++i) { multi.voices[i].detune = reader.nextSigned(); }
-		for (std::size_t i = first; i < end; ++i) { multi.voices[i].source = reader.next(); }
-	}
-	multi.vibrato = readVibrato(reader);
-	for (MultiZone& zone : multi.zones) {
-		zone.input = reader.next();
-		zone.low = reader.next();
-		zone.high = reader.next();
-		zone.mode = reader.next();
-		zone.options = reader.next();
-	}
-	multi.name = reader.nextName();
-}
-
-void checkMulti(MultiPatch& multi) {
-	Checker checker(multi.problems);
-	for (std::size_t i = 0; i < multi.voices.size(); ++i) {
-		const MultiVoice& voice = multi.voices[i];
-		const std::string name = numbered("voice ", i);
-		checker.check(name + " transpose", voice.transpose, TRANSPOSE_RANGE);
-		checker.check(name + " volume", voice.volume, LEVEL_RANGE);
-		checker.check(name + " pan", voice.pan, PAN_POSITIONS);
-		if (describeSource(multi.synth, voice.source).kind == VoiceSource::Kind::Invalid) {
-			multi.problems.push_back(name + " source " + std::to_string(voice.source));
-		}
-		if (voice.detune) {
-			checker.check(name + " detune", *voice.detune, DETUNE_RANGE);
-		}
-		if (voice.singlePatch) {
-			checker.check(name + " single patch", *voice.singlePatch, PROGRAM_RANGE);
-		}
-	}
-	const Vibrato& vibrato = multi.vibrato;
-	checker.check("vibrato speed", vibrato.speed, LEVEL_RANGE);
-	checker.check("vibrato lag", vibrato.lag, SWITCH_RANGE);
-	checker.check("vibrato wave", vibrato.wave, VIBRATO_WAVES);
-	checker.check("vibrato amplitude", vibrato.amp, LEVEL_RANGE);
-	checker.check("vibrato speed source", vibrato.speedSource, VIBRATO_SOURCES);
-	checker.check("vibrato amplitude source", vibrato.ampSource, VIBRATO_SOURCES);
-	checker.check("vibrato speed amount", vibrato.speedAmount, LEVEL_RANGE);
-	checker.check("vibrato amplitude amount", vibrato.ampAmount, LEVEL_RANGE);
-	for (std::size_t i = 0; i < multi.zones.size(); ++i) {
-		const MultiZone& zone = multi.zones[i];
-		const std::string name = numbered("zone ", i);
-		checker.check(name + " input", zone.input, ZONE_INPUT_RANGE);
-		checker.check(name + " low limit", zone.low, NOTE_RANGE);
-		checker.check(name + " high limit", zone.high, NOTE_RANGE);
-		checker.check(name + " mode", zone.mode, ZONE_MODES);
-		if (zone.low > zone.high) {	// the panel never allows it
-			multi.problems.push_back(name + " low limit above the high one");
-		}
-	}
-	checker.checkName(multi.name);
-}
-
-MultiPatch decodeMulti(Synth synth, int program, const std::vector<int>& values) {
-	ValueReader reader(values);
-	MultiPatch multi;
-	multi.synth = synth;
-	multi.program = program;
-	if (synth == Synth::Xpander) {
-		readXpanderMulti(reader, multi);
-	}
-	else {
-		readMatrix12Multi(reader, multi);
-	}
-	checkMulti(multi);
-	return multi;
-}
-
-//----------------------------------------------------------------------------
-// Messages of a file
-//----------------------------------------------------------------------------
-
-struct Message {
-	std::size_t offset = 0;	// of its F0, in the file
-	Bytes bytes;			// from F0 to the last data byte, without F7
-	bool hasEnd = false;	// F7 was there
-};
-
-// Cuts a file into system exclusive messages. Any status byte but the real time
-// ones (F8 to FF), which may come inside a message, ends the message before it.
-std::vector<Message> splitMessages(const Bytes& bytes, std::size_t& strayBytes) {
-	std::vector<Message> messages;
-	bool isInside = false;
-	for (std::size_t i = 0; i < bytes.size(); ++i) {
-		const std::uint8_t byte = bytes[i];
-		if (byte == SYSEX_START) {
-			messages.push_back({i, {byte}, false});
-			isInside = true;
-		}
-		else if (isInside && byte == SYSEX_END) {
-			messages.back().hasEnd = true;
-			isInside = false;
-		}
-		else if (isInside && byte < 0x80) {
-			messages.back().bytes.push_back(byte);
-		}
-		else {
-			++strayBytes;
-			if (byte < 0xF8) {
-				isInside = false;
-			}
-		}
-	}
-	return messages;
-}
-
-// What the header of a message announces
-struct DumpKind {
-	const char* description;
-	bool isSingle;
-	Synth synth;	// for a multi patch
-	std::size_t valueCount;
-};
-
-std::optional<DumpKind> identifyDump(const Bytes& bytes) {
-	if (bytes.size() < DUMP_HEADER_LENGTH || bytes[1] != OBERHEIM_ID || bytes[3] != COMMAND_PROGRAM_DUMP) {
-		return std::nullopt;
-	}
-	const std::uint8_t device = bytes[2];
-	const std::uint8_t type = bytes[4];
-	if (device == DEVICE_COMMON && type == TYPE_SINGLE) {
-		return DumpKind{"single patch", true, Synth::Xpander, SINGLE_VALUE_COUNT};
-	}
-	if (device == DEVICE_COMMON && type == TYPE_MULTI) {
-		return DumpKind{"Xpander multi patch", false, Synth::Xpander, XPANDER_MULTI_VALUE_COUNT};
-	}
-	if (device == DEVICE_MATRIX12_MULTI && type == TYPE_MULTI) {
-		return DumpKind{"Matrix-12 multi patch", false, Synth::Matrix12, MATRIX12_MULTI_VALUE_COUNT};
-	}
-	return std::nullopt;
-}
-
-std::vector<int> unpackValues(const Bytes& bytes) {
+// The values of a dump, without its first 6 bytes (F0 to the program number)
+static std::vector<int> readValues(const std::vector<unsigned char>& message) {
 	std::vector<int> values;
-	for (std::size_t i = DUMP_HEADER_LENGTH; i + 1 < bytes.size(); i += 2) {
-		values.push_back(unpack(bytes[i], bytes[i + 1]));
+	for (std::size_t i = 6; i + 1 < message.size(); i = i + 2) {
+		values.push_back(joinBytes(message[i], message[i + 1]));
 	}
 	return values;
 }
 
-void addMessage(SysExFile& file, const Message& message) {
-	const Bytes& bytes = message.bytes;
-	const std::optional<DumpKind> kind = identifyDump(bytes);
-	const std::size_t length = bytes.size() + (message.hasEnd ? 1 : 0);
+// Negative numbers (detune, transpose) use the two's complement on 8 bits:
+// 255 is -1, 254 is -2, and so on. Example: -1 is 255, sent as 7F 01.
+static int toSigned(int value) {
+	if (value > 127) {
+		return value - 256;
+	}
+	return value;
+}
 
-	if (!kind) {
-		if (!message.hasEnd) {
-			file.truncated.push_back("message at byte " + std::to_string(message.offset)
-				+ ": " + std::to_string(length) + " bytes, no end");
+// A name is 8 values, one ASCII code each
+static std::string readName(const std::vector<int>& values, int start) {
+	std::string name;
+	for (int i = 0; i < 8; i++) {
+		name += static_cast<char>(values[start + i]);
+	}
+	return name;
+}
+
+// Adds a line to the problems if the value is out of its limits
+static void checkValue(std::vector<std::string>& problems, const std::string& what,
+					   int value, int lowest, int highest) {
+	if (value < lowest || value > highest) {
+		problems.push_back(what + " " + std::to_string(value));
+	}
+}
+
+// The same for a code: it must be in its list of names
+static void checkCode(std::vector<std::string>& problems, const std::string& what,
+					  int value, const std::vector<std::string>& names) {
+	checkValue(problems, what, value, 0, sizeOf(names) - 1);
+}
+
+// The synthesizers only use the characters from space to underscore
+static void checkName(std::vector<std::string>& problems, const std::string& name) {
+	for (char character : name) {
+		if (character < ' ' || character > '_') {
+			problems.push_back("name");
+			return;
 		}
-		else if (bytes.size() > 1 && bytes[1] == OBERHEIM_ID) {
-			++file.otherOberheimMessages;
+	}
+}
+
+//============================================================================
+// 2. SINGLE PATCH
+//============================================================================
+
+// A modulation takes 3 values: source, amount, destination. The amount does not
+// use the two's complement, its 8 bits are:
+//   bits 0 to 5: amount, 0 to 63
+//   bit 6 (40):  set if the amount is negative
+//   bit 7 (80):  set if the modulation is quantized
+// Examples:
+//   0C 00  20 00  06 00   source 12 (ENV1), amount +32, destination 6 (VCF_FRQ)
+//   1A 00  74 01  2E 00   source 26 (LEV2), 74 01 is F4 = 80 + 40 + 34: quantized,
+//                         negative, 52, so -52; destination 46 (LAG_SPD)
+// A patch has always 20 modulations. Those that are not used hold codes that are
+// not in the lists.
+static Modulation decodeModulation(int source, int amount, int destination) {
+	Modulation modulation;
+	modulation.source = source;
+	modulation.amount = amount & 0x3F;
+	if ((amount & 0x40) != 0) {
+		modulation.amount = -modulation.amount;
+	}
+	modulation.isQuantized = (amount & 0x80) != 0;
+	modulation.destination = destination;
+	modulation.isUsed = source < sizeOf(MODULATION_SOURCES) && destination < sizeOf(MODULATION_DESTINATIONS);
+	return modulation;
+}
+
+// Looks for codes that mean nothing. Real patches have some, so this is not an
+// error: the patch is shown, with a question mark before these codes.
+static void checkSingle(SinglePatch& patch) {
+	std::vector<std::string>& problems = patch.problems;
+	checkCode(problems, "VCF mode", patch.vcf.mode, FILTER_MODES);
+	checkCode(problems, "FM destination", patch.fmLag.fmDestination, FM_DESTINATIONS);
+	checkCode(problems, "LAG input", patch.fmLag.lagInput, MODULATION_SOURCES);
+	for (int i = 0; i < LFO_COUNT; i++) {
+		const std::string name = "LFO" + std::to_string(i + 1);
+		checkCode(problems, name + " retrigger mode", patch.lfos[i].retriggerMode, LFO_RETRIGGER_MODES);
+		checkCode(problems, name + " wave", patch.lfos[i].wave, LFO_WAVES);
+		checkCode(problems, name + " sampled source", patch.lfos[i].sampledSource, MODULATION_SOURCES);
+	}
+	for (int i = 0; i < ENVELOPE_COUNT; i++) {
+		checkCode(problems, "ENV" + std::to_string(i + 1) + " LFO trigger", patch.envelopes[i].triggerLfo, TRIGGER_LFOS);
+	}
+	for (int i = 0; i < TRACK_COUNT; i++) {
+		checkCode(problems, "TRACK" + std::to_string(i + 1) + " input", patch.tracks[i].input, MODULATION_SOURCES);
+	}
+	for (int i = 0; i < RAMP_COUNT; i++) {
+		checkCode(problems, "RAMP" + std::to_string(i + 1) + " LFO trigger", patch.ramps[i].triggerLfo, TRIGGER_LFOS);
+	}
+	checkName(problems, patch.name);
+}
+
+// Reads the 196 values of a single patch. The caller has checked that there are
+// 196 of them. "start" is the number of the first value of each block, as in the
+// table of the README.
+static SinglePatch decodeSingle(int program, const std::vector<int>& values) {
+	SinglePatch patch;
+	patch.program = program;
+
+	// Values 0 to 11: two oscillators, 6 values each
+	for (int i = 0; i < VCO_COUNT; i++) {
+		const int start = 0 + 6 * i;
+		patch.vcos[i].frequency = values[start];
+		patch.vcos[i].detune = toSigned(values[start + 1]);
+		patch.vcos[i].pulseWidth = values[start + 2];
+		patch.vcos[i].volume = values[start + 3];
+		patch.vcos[i].follows = values[start + 4];
+		patch.vcos[i].waves = values[start + 5];
+	}
+
+	// Values 12 to 17: the filter and the two amplifiers after it
+	patch.vcf.frequency = values[12];
+	patch.vcf.resonance = values[13];
+	patch.vcf.mode = values[14];
+	patch.vcf.vca1 = values[15];
+	patch.vcf.vca2 = values[16];
+	patch.vcf.follows = values[17];
+
+	// Values 18 to 22: frequency modulation, then lag (portamento)
+	patch.fmLag.fmAmplitude = values[18];
+	patch.fmLag.fmDestination = values[19];
+	patch.fmLag.lagInput = values[20];
+	patch.fmLag.lagRate = values[21];
+	patch.fmLag.lagMode = values[22];
+
+	// Values 23 to 57: five LFOs, 7 values each
+	for (int i = 0; i < LFO_COUNT; i++) {
+		const int start = 23 + 7 * i;
+		patch.lfos[i].speed = values[start];
+		patch.lfos[i].retriggerMode = values[start + 1];
+		patch.lfos[i].lag = values[start + 2];
+		patch.lfos[i].wave = values[start + 3];
+		patch.lfos[i].retriggerPoint = values[start + 4];
+		patch.lfos[i].sampledSource = values[start + 5];
+		patch.lfos[i].amplitude = values[start + 6];
+	}
+
+	// Values 58 to 97: five envelopes, 8 values each
+	for (int i = 0; i < ENVELOPE_COUNT; i++) {
+		const int start = 58 + 8 * i;
+		patch.envelopes[i].flags = values[start];
+		patch.envelopes[i].triggerLfo = values[start + 1];
+		patch.envelopes[i].delay = values[start + 2];
+		patch.envelopes[i].attack = values[start + 3];
+		patch.envelopes[i].decay = values[start + 4];
+		patch.envelopes[i].sustain = values[start + 5];
+		patch.envelopes[i].release = values[start + 6];
+		patch.envelopes[i].amplitude = values[start + 7];
+	}
+
+	// Values 98 to 115: three tracking generators, an input and 5 points each
+	for (int i = 0; i < TRACK_COUNT; i++) {
+		const int start = 98 + 6 * i;
+		patch.tracks[i].input = values[start];
+		for (int point = 0; point < TRACK_POINT_COUNT; point++) {
+			patch.tracks[i].points[point] = values[start + 1 + point];
+		}
+	}
+
+	// Values 116 to 127: four ramps, 3 values each
+	for (int i = 0; i < RAMP_COUNT; i++) {
+		const int start = 116 + 3 * i;
+		patch.ramps[i].rate = values[start];
+		patch.ramps[i].flags = values[start + 1];
+		patch.ramps[i].triggerLfo = values[start + 2];
+	}
+
+	// Values 128 to 187: twenty modulations, 3 values each
+	for (int i = 0; i < MODULATION_COUNT; i++) {
+		const int start = 128 + 3 * i;
+		patch.modulations[i] = decodeModulation(values[start], values[start + 1], values[start + 2]);
+	}
+
+	// Values 188 to 195: the name
+	patch.name = readName(values, 188);
+
+	checkSingle(patch);
+	return patch;
+}
+
+//============================================================================
+// 3. MULTI PATCH
+//============================================================================
+
+// What plays a voice is a single number. Its meaning depends on the synthesizer:
+//   Xpander:             0-2 zones 1-3, 3-8 CV inputs 1-6, 9-24 MIDI channels 1-16
+//   Matrix-12 (ASSUMED): 0-5 zones 1-6, 6-21 MIDI channels 1-16, no CV input
+static VoiceSource decodeSource(Synth synth, int value) {
+	int firstVoltage = 3;
+	int firstChannel = 9;
+	if (synth == Synth::Matrix12) {
+		firstVoltage = 6;
+		firstChannel = 6;
+	}
+	if (value < firstVoltage) {
+		return {SourceKind::Zone, value + 1};
+	}
+	if (value < firstChannel) {
+		return {SourceKind::ControlVoltage, value - firstVoltage + 1};
+	}
+	if (value < firstChannel + 16) {
+		return {SourceKind::MidiChannel, value - firstChannel + 1};
+	}
+	return {SourceKind::Invalid, value};
+}
+
+// The vibrato takes 8 values, in the same order for both synthesizers
+static Vibrato decodeVibrato(const std::vector<int>& values, int start) {
+	Vibrato vibrato;
+	vibrato.speed = values[start];
+	vibrato.lag = values[start + 1];
+	vibrato.wave = values[start + 2];
+	vibrato.amplitude = values[start + 3];
+	vibrato.speedSource = values[start + 4];
+	vibrato.amplitudeSource = values[start + 5];
+	vibrato.speedAmount = values[start + 6];
+	vibrato.amplitudeAmount = values[start + 7];
+	return vibrato;
+}
+
+// A multi patch that was never programmed holds any number: single patch 127,
+// zone limits in the wrong order... The synthesizer sends it all the same. Never
+// use one of these values before checking it.
+static void checkMulti(MultiPatch& multi) {
+	std::vector<std::string>& problems = multi.problems;
+	int number = 1;
+	for (const MultiVoice& voice : multi.voices) {
+		const std::string name = "voice " + std::to_string(number);
+		checkValue(problems, name + " transpose", voice.transpose, TRANSPOSE_MIN, TRANSPOSE_MAX);
+		checkValue(problems, name + " volume", voice.volume, 0, LEVEL_MAX);
+		checkCode(problems, name + " pan", voice.pan, PAN_POSITIONS);
+		if (voice.source.kind == SourceKind::Invalid) {
+			problems.push_back(name + " source " + std::to_string(voice.sourceValue));
+		}
+		checkValue(problems, name + " detune", voice.detune, DETUNE_MIN, DETUNE_MAX);
+		if (voice.singlePatch != SINGLE_NOT_KNOWN) {
+			checkValue(problems, name + " single patch", voice.singlePatch, 0, PROGRAM_MAX);
+		}
+		number++;
+	}
+
+	checkValue(problems, "vibrato speed", multi.vibrato.speed, 0, LEVEL_MAX);
+	checkValue(problems, "vibrato lag", multi.vibrato.lag, 0, 1);
+	checkCode(problems, "vibrato wave", multi.vibrato.wave, VIBRATO_WAVES);
+	checkValue(problems, "vibrato amplitude", multi.vibrato.amplitude, 0, LEVEL_MAX);
+	checkCode(problems, "vibrato speed source", multi.vibrato.speedSource, VIBRATO_SOURCES);
+	checkCode(problems, "vibrato amplitude source", multi.vibrato.amplitudeSource, VIBRATO_SOURCES);
+	checkValue(problems, "vibrato speed amount", multi.vibrato.speedAmount, 0, LEVEL_MAX);
+	checkValue(problems, "vibrato amplitude amount", multi.vibrato.amplitudeAmount, 0, LEVEL_MAX);
+
+	number = 1;
+	for (const MultiZone& zone : multi.zones) {
+		const std::string name = "zone " + std::to_string(number);
+		checkValue(problems, name + " input", zone.input, 0, ZONE_INPUT_OMNI);
+		checkValue(problems, name + " low limit", zone.lowNote, 0, NOTE_MAX);
+		checkValue(problems, name + " high limit", zone.highNote, 0, NOTE_MAX);
+		checkCode(problems, name + " mode", zone.mode, ZONE_MODES);
+		if (zone.lowNote > zone.highNote) {
+			problems.push_back(name + " low limit above the high one");
+		}
+		number++;
+	}
+	checkName(problems, multi.name);
+}
+
+// Reads the 58 values of a multi patch of the Xpander. This layout was measured:
+// each setting was changed on the panel of an Xpander, then found in its dump.
+//
+// The values are not stored voice after voice. All the transposes come first,
+// then all the volumes, and so on. EXAMPLE, after F0 10 02 01 01 <program>:
+//   01 00  02 00  03 00  7F 01  7E 01  7D 01   transpose of voices 1 to 6:
+//                                              +1 +2 +3 -1 -2 -3
+//   0B 00  0C 00  0D 00  0E 00  0F 00  10 00   volume of voices 1 to 6:
+//                                              11 12 13 14 15 16
+static MultiPatch decodeXpanderMulti(int program, const std::vector<int>& values) {
+	MultiPatch multi;
+	multi.synth = Synth::Xpander;
+	multi.program = program;
+
+	for (int i = 0; i < 6; i++) {
+		MultiVoice voice;
+		voice.transpose = toSigned(values[0 + i]);	// values 0 to 5
+		voice.volume = values[6 + i];				// values 6 to 11
+		voice.pan = values[12 + i];					// values 12 to 17
+		voice.sourceValue = values[26 + i];			// values 26 to 31
+		voice.source = decodeSource(multi.synth, voice.sourceValue);
+		voice.singlePatch = values[44 + i];			// values 44 to 49
+		voice.detune = 0;							// not in the dump
+		multi.voices.push_back(voice);
+	}
+
+	multi.vibrato = decodeVibrato(values, 18);		// values 18 to 25
+
+	for (int i = 0; i < 3; i++) {
+		MultiZone zone;
+		zone.input = values[32 + i];				// values 32 to 34
+		zone.lowNote = values[35 + 2 * i];			// values 35 to 40: low and high of
+		zone.highNote = values[36 + 2 * i];			// zone 1, then of zone 2, of zone 3
+		zone.mode = values[41 + i];					// values 41 to 43
+		zone.options = 0;							// not in the dump
+		multi.zones.push_back(zone);
+	}
+
+	multi.name = readName(values, 50);				// values 50 to 57
+	checkMulti(multi);
+	return multi;
+}
+
+// Reads the 106 values of a multi patch of the Matrix-12.
+//
+// WARNING: THIS LAYOUT WAS NEVER CHECKED. Nobody here has seen a real dump of a
+// Matrix-12. The layout comes from an untested structure of the original
+// specification. The same source was wrong for the Xpander. It has no place for
+// the single patch of each voice, though a multi patch must hold it: the real
+// dump is probably different.
+static MultiPatch decodeMatrix12Multi(int program, const std::vector<int>& values) {
+	MultiPatch multi;
+	multi.synth = Synth::Matrix12;
+	multi.program = program;
+
+	// Two banks of 6 voices, 30 values each. Inside a bank, all the transposes come
+	// first, then all the volumes, and so on.
+	for (int i = 0; i < 12; i++) {
+		const int bank = i / 6;			// 0 for voices 1 to 6, 1 for voices 7 to 12
+		const int placeInBank = i % 6;
+		const int start = 30 * bank + placeInBank;
+		MultiVoice voice;
+		voice.transpose = toSigned(values[start]);
+		voice.volume = values[start + 6];
+		voice.pan = values[start + 12];
+		voice.detune = toSigned(values[start + 18]);
+		voice.sourceValue = values[start + 24];
+		voice.source = decodeSource(multi.synth, voice.sourceValue);
+		voice.singlePatch = SINGLE_NOT_KNOWN;
+		multi.voices.push_back(voice);
+	}
+
+	multi.vibrato = decodeVibrato(values, 60);		// values 60 to 67
+
+	// Values 68 to 97: six zones, 5 values each
+	for (int i = 0; i < 6; i++) {
+		const int start = 68 + 5 * i;
+		MultiZone zone;
+		zone.input = values[start];
+		zone.lowNote = values[start + 1];
+		zone.highNote = values[start + 2];
+		zone.mode = values[start + 3];
+		zone.options = values[start + 4];
+		multi.zones.push_back(zone);
+	}
+
+	multi.name = readName(values, 98);				// values 98 to 105
+	checkMulti(multi);
+	return multi;
+}
+
+//============================================================================
+// 4. MESSAGES OF A FILE
+//============================================================================
+
+// A system exclusive message, from its F0 to its last data byte. The final F7 is
+// not kept, only the fact that it was there.
+struct Message {
+	int offset;		// place of the F0 in the file
+	std::vector<unsigned char> bytes;
+	bool hasEnd;	// false if the F7 is missing: the message was cut
+};
+
+// Decides what a message is, by its first bytes, and stores the result in "file".
+// Nothing is decoded before the size is checked: thus the functions above never
+// read past the end of the values.
+static void decodeMessage(const Message& message, SysExFile& file) {
+	const std::vector<unsigned char>& bytes = message.bytes;
+	int length = static_cast<int>(bytes.size());
+	if (message.hasEnd) {
+		length = length + 1;	// counts the F7
+	}
+	const std::string place = " at byte " + std::to_string(message.offset) + ": " + std::to_string(length) + " bytes";
+
+	// Is it a patch, and which one?
+	// The device number is 02 for both synthesizers, with one exception: the multi
+	// patch of a Matrix-12 has 04. This is how we tell it from an Xpander.
+	std::string description;
+	int valueCount = 0;
+	if (bytes.size() >= 6 && bytes[1] == 0x10 && bytes[3] == 0x01) {
+		const int device = bytes[2];
+		const int type = bytes[4];
+		if (device == 0x02 && type == 0x00) {
+			description = "single patch";
+			valueCount = SINGLE_VALUE_COUNT;
+		}
+		else if (device == 0x02 && type == 0x01) {
+			description = "Xpander multi patch";
+			valueCount = XPANDER_MULTI_VALUE_COUNT;
+		}
+		else if (device == 0x04 && type == 0x01) {
+			description = "Matrix-12 multi patch";
+			valueCount = MATRIX12_MULTI_VALUE_COUNT;
+		}
+	}
+
+	// Not a patch: only count it
+	if (valueCount == 0) {
+		if (!message.hasEnd) {
+			file.truncated.push_back("message" + place + ", no end");
+		}
+		else if (bytes.size() > 1 && bytes[1] == 0x10) {
+			file.otherOberheimCount++;
 		}
 		else {
-			++file.foreignMessages;
+			file.otherMakerCount++;
 		}
 		return;
 	}
 
+	// A patch of another size than the known one: do not guess its layout
 	const int program = bytes[5];
-	const std::size_t expectedLength = dumpLength(kind->valueCount);
-	const std::string description = std::string(kind->description) + " " + std::to_string(program)
-		+ " at byte " + std::to_string(message.offset) + ": " + std::to_string(length)
-		+ " bytes, " + std::to_string(expectedLength) + " expected";
-
-	if (bytes.size() + 1 != expectedLength) {
+	const int expectedLength = 6 + 2 * valueCount + 1;
+	const int lengthWithEnd = static_cast<int>(bytes.size()) + 1;
+	if (lengthWithEnd != expectedLength) {
+		description += " " + std::to_string(program) + place + ", " + std::to_string(expectedLength) + " expected";
 		if (message.hasEnd) {
-			file.undecoded.push_back({message.offset, description, unpackValues(bytes)});
+			file.undecoded.push_back({description, readValues(bytes)});
 		}
 		else {
 			file.truncated.push_back(description);
 		}
 		return;
 	}
+
+	// All the values are there, even if the F7 is missing
 	if (!message.hasEnd) {
-		++file.missingEnds;
+		file.missingEndCount++;
 	}
-	const std::vector<int> values = unpackValues(bytes);
-	if (kind->isSingle) {
+	const std::vector<int> values = readValues(bytes);
+	if (valueCount == SINGLE_VALUE_COUNT) {
 		file.singles.push_back(decodeSingle(program, values));
 	}
+	else if (valueCount == XPANDER_MULTI_VALUE_COUNT) {
+		file.multis.push_back(decodeXpanderMulti(program, values));
+	}
 	else {
-		file.multis.push_back(decodeMulti(kind->synth, program, values));
+		file.multis.push_back(decodeMatrix12Multi(program, values));
 	}
 }
 
-}	// namespace
-
-VoiceSource describeSource(Synth synth, int source) {
-	using Kind = VoiceSource::Kind;
-	constexpr int CHANNEL_COUNT = 16;
-	const int zoneCount = synth == Synth::Xpander ? 3 : 6;
-	const int voltageCount = synth == Synth::Xpander ? 6 : 0;	// no CV input on the Matrix-12
-
-	int number = source;
-	if (number < 0) {
-		return {Kind::Invalid, source};
-	}
-	if (number < zoneCount) {
-		return {Kind::Zone, number + 1};
-	}
-	number -= zoneCount;
-	if (number < voltageCount) {
-		return {Kind::ControlVoltage, number + 1};
-	}
-	number -= voltageCount;
-	if (number < CHANNEL_COUNT) {
-		return {Kind::MidiChannel, number + 1};
-	}
-	return {Kind::Invalid, source};
-}
-
-const SinglePatch* SysExFile::findSingle(int program) const {
-	const auto found = std::find_if(singles.rbegin(), singles.rend(),
-		[program](const SinglePatch& single) { return single.program == program; });
-	return found == singles.rend() ? nullptr : &*found;
-}
-
-SysExFile decodeFile(const Bytes& bytes) {
+// Cuts the file into messages: from F0 to F7. Two special cases:
+// - the bytes F8 to FF (clock...) may come in the middle of a message: skip them;
+// - any other byte above 7F means that the end of the message is missing.
+SysExFile decodeFile(const std::vector<unsigned char>& bytes) {
 	SysExFile file;
-	file.size = bytes.size();
-	const std::vector<Message> messages = splitMessages(bytes, file.strayBytes);
-	file.messageCount = messages.size();
+	file.byteCount = static_cast<int>(bytes.size());
+
+	std::vector<Message> messages;
+	bool isInMessage = false;
+	for (int i = 0; i < file.byteCount; i++) {
+		const unsigned char byte = bytes[i];
+		if (byte == 0xF0) {
+			Message message;
+			message.offset = i;
+			message.bytes.push_back(byte);
+			message.hasEnd = false;
+			messages.push_back(message);
+			isInMessage = true;
+		}
+		else if (isInMessage && byte == 0xF7) {
+			messages.back().hasEnd = true;
+			isInMessage = false;
+		}
+		else if (isInMessage && byte <= 0x7F) {
+			messages.back().bytes.push_back(byte);
+		}
+		else {
+			file.strayByteCount++;
+			if (byte < 0xF8) {
+				isInMessage = false;
+			}
+		}
+	}
+
+	file.messageCount = static_cast<int>(messages.size());
 	for (const Message& message : messages) {
-		addMessage(file, message);
+		decodeMessage(message, file);
 	}
 	return file;
 }
 
-}	// namespace xpander
+const SinglePatch* findSingle(const SysExFile& file, int program) {
+	const SinglePatch* found = nullptr;
+	for (const SinglePatch& single : file.singles) {
+		if (single.program == program) {
+			found = &single;	// keep looking: the last one wins
+		}
+	}
+	return found;
+}

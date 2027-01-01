@@ -14,12 +14,14 @@
 //along with XpanderPatchViewer.
 
 //============================================================================
-// Command line: shows the single and multi patches of a .syx file.
-// Decoding: XpanderSysEx. Meaning: PatchAnalysis. Display: PatchPrinter.
+// THE PROGRAM: shows the patches of a .syx file in a console
+//
+// main() is at the end: it reads the options, loads the file, decodes it, then
+// displays it. To learn the format of the patches, start with XpanderSysEx.h.
 //
 // Latest version of this source code can be found here:
 // https://github.com/xplorer2716/OberheimXpanderMidiSpec
-//============================================================================
+//
 // CURRENT VERSION IS: 2.0
 // 2.0
 // - multi patches (Xpander, Matrix-12 with an unverified layout), synthesis
@@ -36,28 +38,21 @@
 #include "PatchPrinter.h"
 #include "XpanderSysEx.h"
 
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
-#include <iostream>
-#include <iterator>
-#include <optional>
-#include <set>
 #include <string>
 #include <vector>
 
+// Knowing whether the output is a console depends on the system
 #ifdef _WIN32
-#define NOMINMAX
-#include <windows.h>
 #include <io.h>
+#include <windows.h>
 #else
 #include <unistd.h>
 #endif
 
-namespace {
-
-using namespace xpander;
-
-const char* const HELP =
+static const char* const HELP =
 	"Shows the patches of an Oberheim Xpander or Matrix-12 system exclusive file (.syx).\n"
 	"\n"
 	"  XpanderPatchViewer FILE [options]\n"
@@ -76,38 +71,46 @@ const char* const HELP =
 	"https://github.com/xplorer2716/OberheimXpanderMidiSpec\n";
 
 struct Options {
-	enum class View { Automatic, List, Summary, Patches, All };
-	View view = View::Automatic;
 	std::string fileName;
-	std::vector<int> singles;
-	std::vector<int> multis;
+	bool showHelp = false;
+	bool showList = false;
+	bool showSummary = false;
+	bool showAll = false;
+	std::vector<int> singles;	// numbers given with --single
+	std::vector<int> multis;	// numbers given with --multi
 	bool withSinglesOfMultis = true;
 	bool useColours = true;
-	bool showHelp = false;
 };
 
-std::optional<int> parseProgram(const std::string& text) {
-	if (text.empty() || text.size() > 3 || text.find_first_not_of("0123456789") != std::string::npos) {
-		return std::nullopt;
+// Reads a patch number, 0 to 999. Returns -1 if the text is not a number.
+static int parseNumber(const std::string& text) {
+	if (text.empty() || text.size() > 3) {
+		return -1;
+	}
+	for (char character : text) {
+		if (character < '0' || character > '9') {
+			return -1;
+		}
 	}
 	return std::stoi(text);
 }
 
-// Returns the error, empty if there is none
-std::string parseArguments(const std::vector<std::string>& arguments, Options& options) {
-	for (std::size_t i = 0; i < arguments.size(); ++i) {
-		const std::string& argument = arguments[i];
-		if (argument == "--help" || argument == "-h" || argument == "/?") {
+// Fills the options from the command line. Returns an error, or an empty text if
+// everything is right.
+static std::string readOptions(int argc, char* argv[], Options& options) {
+	for (int i = 1; i < argc; i++) {	// argv[0] is the name of the program
+		const std::string argument = argv[i];
+		if (argument == "--help") {
 			options.showHelp = true;
 		}
 		else if (argument == "--list") {
-			options.view = Options::View::List;
+			options.showList = true;
 		}
 		else if (argument == "--summary") {
-			options.view = Options::View::Summary;
+			options.showSummary = true;
 		}
 		else if (argument == "--all") {
-			options.view = Options::View::All;
+			options.showAll = true;
 		}
 		else if (argument == "--no-singles") {
 			options.withSinglesOfMultis = false;
@@ -116,15 +119,22 @@ std::string parseArguments(const std::vector<std::string>& arguments, Options& o
 			options.useColours = false;
 		}
 		else if (argument == "--single" || argument == "--multi") {
-			const std::optional<int> program = i + 1 < arguments.size() ? parseProgram(arguments[i + 1]) : std::nullopt;
-			if (!program) {
+			i++;	// the number is the next argument
+			int number = -1;
+			if (i < argc) {
+				number = parseNumber(argv[i]);
+			}
+			if (number < 0) {
 				return argument + " needs a patch number";
 			}
-			(argument == "--single" ? options.singles : options.multis).push_back(*program);
-			options.view = Options::View::Patches;
-			++i;
+			if (argument == "--single") {
+				options.singles.push_back(number);
+			}
+			else {
+				options.multis.push_back(number);
+			}
 		}
-		else if (argument.rfind("--", 0) == 0) {
+		else if (argument.substr(0, 2) == "--") {
 			return "unknown option " + argument;
 		}
 		else if (options.fileName.empty()) {
@@ -134,137 +144,160 @@ std::string parseArguments(const std::vector<std::string>& arguments, Options& o
 			return "only one file at a time";
 		}
 	}
-	return options.fileName.empty() && !options.showHelp ? "no file given" : "";
+	if (options.fileName.empty() && !options.showHelp) {
+		return "no file given";
+	}
+	return "";
 }
 
-// Colours only on a console that understands them. See https://no-color.org
-bool canUseColours() {
+// True if the output is a console that can show colours. They are refused if the
+// variable NO_COLOR is set, see https://no-color.org
+static bool canUseColours() {
+	const char* noColor = std::getenv("NO_COLOR");
+	if (noColor != nullptr && noColor[0] != '\0') {
+		return false;
+	}
 #ifdef _WIN32
+	// The console of Windows needs to be asked to understand the colours
 	if (_isatty(_fileno(stdout)) == 0) {
 		return false;
 	}
-	char* noColor = nullptr;
-	std::size_t length = 0;
-	const bool isRefused = _dupenv_s(&noColor, &length, "NO_COLOR") == 0 && length > 1;
-	std::free(noColor);
-	const HANDLE console = GetStdHandle(STD_OUTPUT_HANDLE);
+	HANDLE console = GetStdHandle(STD_OUTPUT_HANDLE);
 	DWORD mode = 0;
-	return !isRefused && GetConsoleMode(console, &mode) != 0
-		&& SetConsoleMode(console, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0;
+	if (!GetConsoleMode(console, &mode)) {
+		return false;
+	}
+	return SetConsoleMode(console, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0;
 #else
-	const char* noColor = std::getenv("NO_COLOR");
-	const char* terminal = std::getenv("TERM");
-	return isatty(STDOUT_FILENO) != 0 && (noColor == nullptr || *noColor == '\0')
-		&& terminal != nullptr && std::string(terminal) != "dumb";
+	return isatty(STDOUT_FILENO) != 0;
 #endif
 }
 
-std::optional<Bytes> readFile(const std::string& fileName) {
+// Loads the whole file. Returns false if it cannot be opened.
+static bool loadFile(const std::string& fileName, std::vector<unsigned char>& bytes) {
 	std::ifstream stream(fileName, std::ios::binary);
 	if (!stream) {
-		return std::nullopt;
+		return false;
 	}
-	return Bytes(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+	char character;
+	while (stream.get(character)) {
+		bytes.push_back(static_cast<unsigned char>(character));
+	}
+	return true;
 }
 
-void showEverything(PatchPrinter& printer, const SysExFile& file) {
+static void showAllPatches(const Output& output, const SysExFile& file) {
 	for (const MultiPatch& multi : file.multis) {
-		printer.printMulti(multi);
+		printMulti(output, multi, file);
 	}
 	for (const SinglePatch& single : file.singles) {
-		printer.printSingle(single);
+		printSingle(output, single);
 	}
+	printUndecoded(output, file);
 }
 
-// The single patches asked for, and those of the multi patches. Returns false if
-// a patch that was asked for is not in the file.
-bool showPatches(PatchPrinter& printer, const SysExFile& file, const Options& options) {
-	bool isComplete = true;
-	std::set<int> singles(options.singles.begin(), options.singles.end());
-	for (const int program : options.multis) {
+// Shows the patches given with --multi and --single. Returns false if one of them
+// is not in the file.
+static bool showChosenPatches(const Output& output, const SysExFile& file, const Options& options) {
+	bool areAllFound = true;
+
+	// The single patches to show. One box for each number, so that a patch used by
+	// several voices is shown once.
+	std::vector<bool> isSingleWanted(1000, false);
+
+	for (int program : options.multis) {
 		bool isFound = false;
 		for (const MultiPatch& multi : file.multis) {
 			if (multi.program != program) {
 				continue;
 			}
 			isFound = true;
-			printer.printMulti(multi);
+			printMulti(output, multi, file);
 			for (const MultiVoice& voice : multi.voices) {
-				if (options.withSinglesOfMultis && voice.singlePatch && file.findSingle(*voice.singlePatch) != nullptr) {
-					singles.insert(*voice.singlePatch);
+				if (options.withSinglesOfMultis && findSingle(file, voice.singlePatch) != nullptr) {
+					isSingleWanted[voice.singlePatch] = true;
 				}
 			}
 		}
 		if (!isFound) {
-			std::cerr << "Multi patch " << program << " is not in this file.\n";
-			isComplete = false;
+			std::fprintf(stderr, "Multi patch %d is not in this file.\n", program);
+			areAllFound = false;
 		}
 	}
-	for (const int program : singles) {
-		if (const SinglePatch* single = file.findSingle(program)) {
-			printer.printSingle(*single);
+
+	for (int program : options.singles) {
+		if (findSingle(file, program) != nullptr) {
+			isSingleWanted[program] = true;
 		}
 		else {
-			std::cerr << "Single patch " << program << " is not in this file.\n";
-			isComplete = false;
+			std::fprintf(stderr, "Single patch %d is not in this file.\n", program);
+			areAllFound = false;
 		}
 	}
-	return isComplete;
+	for (int program = 0; program < 1000; program++) {
+		if (isSingleWanted[program]) {
+			printSingle(output, *findSingle(file, program));
+		}
+	}
+	return areAllFound;
 }
-
-bool show(PatchPrinter& printer, const SysExFile& file, const Options& options) {
-	constexpr std::size_t FEW_PATCHES = 7;	// a multi patch and its six single patches
-	Options::View view = options.view;
-	if (view == Options::View::Automatic) {
-		view = file.singles.size() + file.multis.size() <= FEW_PATCHES ? Options::View::All : Options::View::List;
-	}
-	switch (view) {
-	case Options::View::Patches:
-		return showPatches(printer, file, options);
-	case Options::View::All:
-		showEverything(printer, file);
-		printer.printUndecoded();
-		break;
-	case Options::View::List:
-		printer.printList();
-		break;
-	case Options::View::Summary:
-	case Options::View::Automatic:
-		break;
-	}
-	printer.printSynthesis();
-	if (options.view == Options::View::Automatic && view == Options::View::List) {
-		std::cout << "\nOne patch in full: --single N or --multi N. Every patch: --all. Other options: --help.\n";
-	}
-	return true;
-}
-
-}	// namespace
 
 int main(int argc, char* argv[]) {
 	Options options;
-	const std::string error = parseArguments({argv + 1, argv + argc}, options);
+	const std::string error = readOptions(argc, argv, options);
 	if (!error.empty()) {
-		std::cerr << "Error: " << error << ".\n\n" << HELP;
+		std::fprintf(stderr, "Error: %s.\n\n%s", error.c_str(), HELP);
 		return EXIT_FAILURE;
 	}
 	if (options.showHelp) {
-		std::cout << HELP;
+		std::printf("%s", HELP);
 		return EXIT_SUCCESS;
 	}
-	const std::optional<Bytes> bytes = readFile(options.fileName);
-	if (!bytes) {
-		std::cerr << "Error: cannot read " << options.fileName << "\n";
+
+	std::vector<unsigned char> bytes;
+	if (!loadFile(options.fileName, bytes)) {
+		std::fprintf(stderr, "Error: cannot read %s\n", options.fileName.c_str());
+		return EXIT_FAILURE;
+	}
+	const SysExFile file = decodeFile(bytes);
+
+	Output output;
+	output.file = stdout;
+	output.useColours = options.useColours && canUseColours();
+	std::printf("Oberheim Xpander / Matrix-12 patch viewer: %s\n", options.fileName.c_str());
+
+	if (!options.singles.empty() || !options.multis.empty()) {
+		if (showChosenPatches(output, file, options)) {
+			return EXIT_SUCCESS;
+		}
 		return EXIT_FAILURE;
 	}
 
-	const SysExFile file = decodeFile(*bytes);
-	PatchPrinter printer(std::cout, file, options.useColours && canUseColours());
-	std::cout << "Oberheim Xpander / Matrix-12 patch viewer: " << options.fileName << "\n";
-	const bool isComplete = show(printer, file, options);
+	// Without any choice: everything for a small file (a multi patch and its six
+	// single patches make 7), the list for a larger one
+	const bool isChoiceMade = options.showAll || options.showList || options.showSummary;
+	if (!isChoiceMade) {
+		if (file.singles.size() + file.multis.size() <= 7) {
+			options.showAll = true;
+		}
+		else {
+			options.showList = true;
+		}
+	}
+	if (options.showAll) {
+		showAllPatches(output, file);
+	}
+	else if (options.showList) {
+		printList(output, file);
+	}
+	printSynthesis(output, file);
+	if (!isChoiceMade && options.showList) {
+		std::printf("\nOne patch in full: --single N or --multi N. Every patch: --all. Other options: --help.\n");
+	}
+
 	if (file.singles.empty() && file.multis.empty()) {
-		std::cerr << "No patch could be decoded in this file.\n";
+		std::fprintf(stderr, "No patch could be decoded in this file.\n");
 		return EXIT_FAILURE;
 	}
-	return isComplete ? EXIT_SUCCESS : EXIT_FAILURE;
+	return EXIT_SUCCESS;
 }

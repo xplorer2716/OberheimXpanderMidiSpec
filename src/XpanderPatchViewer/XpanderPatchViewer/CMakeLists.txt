@@ -12,8 +12,10 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 if(MSVC)
   add_compile_options(/W4 /WX /permissive-)
+  # fopen() and getenv() are standard functions: no warning about them
+  add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
 else()
-  add_compile_options(-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror)
+  add_compile_options(-Wall -Wextra -Wpedantic -Wshadow -Werror)
 endif()
 
 add_library(XpanderPatches STATIC XpanderSysEx.cpp PatchAnalysis.cpp PatchPrinter.cpp)

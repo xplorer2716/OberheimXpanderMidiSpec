@@ -13,141 +13,109 @@
 //You should have received a copy of the GNU General Public License
 //along with XpanderPatchViewer.
 
+//============================================================================
+// What a multi patch means: see PatchAnalysis.h
+//============================================================================
+
 #include "PatchAnalysis.h"
 
-#include <algorithm>
-
-namespace xpander {
-
-namespace {
-
-// Zones first, then CV inputs, then MIDI channels: the order of the values
-bool isSameSource(const VoiceSource& a, const VoiceSource& b) {
-	return a.kind == b.kind && a.number == b.number;
-}
-
-Part makePart(const MultiPatch& multi, const VoiceSource& source) {
-	Part part{source, Part::NO_CHANNEL, NOTE_RANGE.low, NOTE_RANGE.high, {}};
-	if (source.kind == VoiceSource::Kind::MidiChannel) {
-		part.channel = source.number;
-	}
-	else if (source.kind == VoiceSource::Kind::Zone) {
-		const MultiZone& zone = multi.zones[static_cast<std::size_t>(source.number - 1)];
-		part.channel = zone.input == ZONE_INPUT_OMNI ? Part::ALL_CHANNELS : zone.input + 1;
-		part.low = zone.low;
-		part.high = zone.high;
-	}
-	return part;
-}
-
-bool shareChannel(const Part& a, const Part& b) {
-	if (a.channel == Part::NO_CHANNEL || b.channel == Part::NO_CHANNEL) {
-		return false;
-	}
-	return a.channel == b.channel || a.channel == Part::ALL_CHANNELS || b.channel == Part::ALL_CHANNELS;
-}
-
-}	// namespace
-
 std::vector<Part> findParts(const MultiPatch& multi) {
+	// In the dump, the sources are numbered in the order that we want: zones, CV
+	// inputs, MIDI channels. So try each number, and collect the voices that have it.
+	// 24 is the highest number, MIDI channel 16 on the Xpander.
 	std::vector<Part> parts;
-	for (std::size_t i = 0; i < multi.voices.size(); ++i) {
-		const VoiceSource source = describeSource(multi.synth, multi.voices[i].source);
-		if (source.kind == VoiceSource::Kind::Invalid) {
-			continue;
+	for (int value = 0; value <= 24; value++) {
+		Part part;
+		part.source.kind = SourceKind::Invalid;
+		part.source.number = value;
+		int voiceNumber = 1;
+		for (const MultiVoice& voice : multi.voices) {
+			if (voice.sourceValue == value) {
+				part.source = voice.source;
+				part.voices.push_back(voiceNumber);
+			}
+			voiceNumber++;
 		}
-		auto part = std::find_if(parts.begin(), parts.end(),
-			[&source](const Part& other) { return isSameSource(other.source, source); });
-		if (part == parts.end()) {
-			part = parts.insert(parts.end(), makePart(multi, source));
+		if (part.source.kind == SourceKind::Invalid) {
+			continue;	// no voice has this source, or it means nothing
 		}
-		part->voices.push_back(static_cast<int>(i) + 1);
+
+		// Which notes play this part?
+		part.channel = NO_CHANNEL;
+		part.lowNote = 0;
+		part.highNote = NOTE_MAX;
+		if (part.source.kind == SourceKind::MidiChannel) {
+			part.channel = part.source.number;
+		}
+		if (part.source.kind == SourceKind::Zone) {
+			const MultiZone& zone = multi.zones[part.source.number - 1];
+			part.channel = zone.input + 1;
+			if (zone.input == ZONE_INPUT_OMNI) {
+				part.channel = ALL_CHANNELS;
+			}
+			part.lowNote = zone.lowNote;
+			part.highNote = zone.highNote;
+		}
+		parts.push_back(part);
 	}
-	std::stable_sort(parts.begin(), parts.end(), [](const Part& a, const Part& b) {
-		return a.source.kind != b.source.kind ? a.source.kind < b.source.kind : a.source.number < b.source.number;
-	});
 	return parts;
 }
 
-std::vector<int> findSilentZones(const MultiPatch& multi) {
-	std::vector<int> silentZones;
-	for (int zone = 1; zone <= static_cast<int>(multi.zones.size()); ++zone) {
-		const bool hasVoice = std::any_of(multi.voices.begin(), multi.voices.end(), [&](const MultiVoice& voice) {
-			return isSameSource(describeSource(multi.synth, voice.source), {VoiceSource::Kind::Zone, zone});
-		});
-		if (!hasVoice) {
-			silentZones.push_back(zone);
-		}
+// True if one MIDI channel can play both parts
+static bool shareChannel(const Part& first, const Part& second) {
+	if (first.channel == NO_CHANNEL || second.channel == NO_CHANNEL) {
+		return false;
 	}
-	return silentZones;
+	if (first.channel == ALL_CHANNELS || second.channel == ALL_CHANNELS) {
+		return true;
+	}
+	return first.channel == second.channel;
 }
 
 std::vector<Relation> findRelations(const std::vector<Part>& parts) {
 	std::vector<Relation> relations;
-	for (std::size_t i = 0; i < parts.size(); ++i) {
-		for (std::size_t j = i + 1; j < parts.size(); ++j) {
-			if (shareChannel(parts[i], parts[j])) {
-				const int low = std::max(parts[i].low, parts[j].low);
-				const int high = std::min(parts[i].high, parts[j].high);
-				relations.push_back({i, j, low <= high, low, high});
+	const int partCount = static_cast<int>(parts.size());
+	for (int i = 0; i < partCount; i++) {
+		for (int j = i + 1; j < partCount; j++) {
+			if (!shareChannel(parts[i], parts[j])) {
+				continue;
 			}
+			// The notes that are in both parts: from the higher of the two low limits
+			// to the lower of the two high limits. If they cross, there is none.
+			Relation relation;
+			relation.firstPart = i;
+			relation.secondPart = j;
+			relation.lowNote = parts[i].lowNote;
+			if (parts[j].lowNote > relation.lowNote) {
+				relation.lowNote = parts[j].lowNote;
+			}
+			relation.highNote = parts[i].highNote;
+			if (parts[j].highNote < relation.highNote) {
+				relation.highNote = parts[j].highNote;
+			}
+			relation.isLayer = relation.lowNote <= relation.highNote;
+			relations.push_back(relation);
 		}
 	}
 	return relations;
 }
 
-SingleUses findSingleUses(const SysExFile& file) {
-	SingleUses uses;
+// True if at least one voice of the multi patch uses this single patch
+static bool usesSingle(const MultiPatch& multi, int singleProgram) {
+	for (const MultiVoice& voice : multi.voices) {
+		if (voice.singlePatch == singleProgram) {
+			return true;
+		}
+	}
+	return false;
+}
+
+std::vector<int> findMultisUsing(const SysExFile& file, int singleProgram) {
+	std::vector<int> programs;
 	for (const MultiPatch& multi : file.multis) {
-		if (!multi.isValid()) {
-			continue;
-		}
-		for (const MultiVoice& voice : multi.voices) {
-			if (voice.singlePatch) {
-				uses.multisBySingle[*voice.singlePatch].insert(multi.program);
-			}
+		if (multi.problems.empty() && usesSingle(multi, singleProgram)) {
+			programs.push_back(multi.program);
 		}
 	}
-	for (const auto& [single, multis] : uses.multisBySingle) {
-		if (file.findSingle(single) == nullptr) {
-			uses.missing.insert(single);
-		}
-	}
-	for (const SinglePatch& single : file.singles) {
-		if (uses.multisBySingle.count(single.program) == 0) {
-			uses.unused.insert(single.program);
-		}
-	}
-	return uses;
+	return programs;
 }
-
-std::string describeNote(int note) {
-	static const char* const NAMES[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
-	constexpr int NOTES_PER_OCTAVE = 12;
-	if (!NOTE_RANGE.contains(note)) {
-		return std::to_string(note) + " (?)";
-	}
-	return std::to_string(note) + " (" + NAMES[note % NOTES_PER_OCTAVE]
-		+ std::to_string(note / NOTES_PER_OCTAVE - 1) + ")";
-}
-
-std::string describeNumbers(const std::set<int>& numbers, const std::string& prefix) {
-	const auto describe = [&prefix](int number) {
-		return prefix + (number < 10 ? "0" : "") + std::to_string(number);
-	};
-	std::string text;
-	for (auto it = numbers.begin(); it != numbers.end();) {
-		const int first = *it;
-		int last = first;
-		while (++it != numbers.end() && *it == last + 1) {
-			last = *it;
-		}
-		text += (text.empty() ? "" : " ") + describe(first);
-		if (last > first) {
-			text += (last == first + 1 ? " " : "-") + describe(last);
-		}
-	}
-	return text;
-}
-
-}	// namespace xpander

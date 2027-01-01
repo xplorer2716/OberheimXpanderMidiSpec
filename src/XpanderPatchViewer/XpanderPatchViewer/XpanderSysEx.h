@@ -14,13 +14,20 @@
 //along with XpanderPatchViewer.
 
 //============================================================================
-// Patch dumps of the Oberheim Xpander and Matrix-12: constants, value names,
-// decoded structures and decoding functions. Nothing here displays anything.
+// THE PATCH DUMPS OF THE OBERHEIM XPANDER AND MATRIX-12
 //
-// The format is described in the README.md of the repository:
+// Start here. This file describes what a patch holds. XpanderSysEx.cpp, to
+// read next, turns the bytes of a .syx file into these structures.
+// The other files only use the result: PatchAnalysis (what a multi patch
+// means), PatchPrinter (display), XpanderPatchViewer (command line).
+//
+// The README.md of the repository gives the same format as tables:
 // https://github.com/xplorer2716/OberheimXpanderMidiSpec
 //
-// Portable C++17, no dependency.
+// Two words to know:
+// - a SINGLE patch is one sound (oscillators, filter, envelopes...);
+// - a MULTI patch gives a single patch to each voice, and says which notes play
+//   which voice. It holds the numbers of the single patches, not their sound.
 //
 // CURRENT VERSION IS: 2.0
 // 2.0
@@ -42,52 +49,28 @@
 #ifndef XPANDER_SYSEX_H
 #define XPANDER_SYSEX_H
 
-#include <array>
 #include <cstddef>
-#include <cstdint>
-#include <optional>
 #include <string>
 #include <vector>
 
-namespace xpander {
+//============================================================================
+// SIZE OF THE DUMPS
+//============================================================================
+// A dump is: F0 10 <device> 01 <type> <program> <data> F7
+// That is 6 bytes, then 2 bytes for each value, then 1 byte.
 
-using Bytes = std::vector<std::uint8_t>;
+const int SINGLE_VALUE_COUNT = 196;			// 399 bytes in all
+const int XPANDER_MULTI_VALUE_COUNT = 58;	// 123 bytes in all
+const int MATRIX12_MULTI_VALUE_COUNT = 106;	// 219 bytes in all, ASSUMED
 
 //============================================================================
-// MESSAGES
+// NAMES OF THE VALUES
 //============================================================================
-// A patch dump: F0 10 <device> 01 <type> <program> <data> F7
-// Each value of <data> takes two bytes: bits 0 to 6, then bit 7.
+// Many values are codes. The place in the list, from 0, is the code: a filter
+// mode of 3 is "4 POLE LOW". A dump may hold a code that is not in the list:
+// always use nameOf(), which checks it.
 
-constexpr std::uint8_t SYSEX_START = 0xF0;
-constexpr std::uint8_t SYSEX_END = 0xF7;
-constexpr std::uint8_t OBERHEIM_ID = 0x10;
-constexpr std::uint8_t DEVICE_COMMON = 0x02;			// every message, except:
-constexpr std::uint8_t DEVICE_MATRIX12_MULTI = 0x04;	// multi patch dump of the Matrix-12
-constexpr std::uint8_t COMMAND_PROGRAM_DUMP = 0x01;
-constexpr std::uint8_t TYPE_SINGLE = 0x00;
-constexpr std::uint8_t TYPE_MULTI = 0x01;
-
-constexpr std::size_t DUMP_HEADER_LENGTH = 6;	// F0 10 <device> 01 <type> <program>
-
-constexpr std::size_t SINGLE_VALUE_COUNT = 196;
-constexpr std::size_t XPANDER_MULTI_VALUE_COUNT = 58;
-constexpr std::size_t MATRIX12_MULTI_VALUE_COUNT = 106;	// ASSUMED
-
-// Length of a whole dump, F0 and F7 included
-constexpr std::size_t dumpLength(std::size_t valueCount) {
-	return DUMP_HEADER_LENGTH + 2 * valueCount + 1;
-}
-static_assert(dumpLength(SINGLE_VALUE_COUNT) == 399, "single patch");
-static_assert(dumpLength(XPANDER_MULTI_VALUE_COUNT) == 123, "multi patch, Xpander");
-static_assert(dumpLength(MATRIX12_MULTI_VALUE_COUNT) == 219, "multi patch, Matrix-12 (assumed)");
-
-//============================================================================
-// VALUE NAMES
-//============================================================================
-// Codes: the index in the table is the value in the dump.
-
-constexpr std::array<const char*, 15> FILTER_MODES{
+const std::vector<std::string> FILTER_MODES = {
 	"1 POLE LOW", "2 POLE LOW", "3 POLE LOW", "4 POLE LOW",
 	"1 POLE HIGH", "2 POLE HIGH", "3 POLE HIGH",
 	"2 POLE BAND", "4 POLE BAND",
@@ -97,9 +80,9 @@ constexpr std::array<const char*, 15> FILTER_MODES{
 	"2 NOTCH + 1 LOW",
 	"3 PHASE + 1 LOW"};
 
-constexpr std::array<const char*, 2> FM_DESTINATIONS{"VCO1", "VCF"};
+const std::vector<std::string> FM_DESTINATIONS = {"VCO1", "VCF"};
 
-constexpr std::array<const char*, 27> MODULATION_SOURCES{
+const std::vector<std::string> MODULATION_SOURCES = {
 	"KBD", "LAG", "VEL", "RVEL", "PRES",
 	"TRK1", "TRK2", "TRK3",
 	"RMP1", "RMP2", "RMP3", "RMP4",
@@ -108,7 +91,7 @@ constexpr std::array<const char*, 27> MODULATION_SOURCES{
 	"LFO1", "LFO2", "LFO3", "LFO4", "LFO5",
 	"VIB", "LEV1", "LEV2"};
 
-constexpr std::array<const char*, 47> MODULATION_DESTINATIONS{
+const std::vector<std::string> MODULATION_DESTINATIONS = {
 	"VCO1_FRQ", "VCO1_PW", "VCO1_VOL",
 	"VCO2_FRQ", "VCO2_PW", "VCO2_VOL",
 	"VCF_FRQ", "VCF_RES", "VCA1_VOL", "VCA2_VOL",
@@ -124,108 +107,160 @@ constexpr std::array<const char*, 47> MODULATION_DESTINATIONS{
 	"ENV5_DLY", "ENV5_ATK", "ENV5_DCY", "ENV5_REL", "ENV5_AMP",
 	"FM_AMP", "LAG_SPD"};
 
-constexpr std::array<const char*, 4> LFO_RETRIGGER_MODES{"OFF", "SINGLE", "MULTI", "EXTRIG"};
+const std::vector<std::string> LFO_RETRIGGER_MODES = {"OFF", "SINGLE", "MULTI", "EXTRIG"};
 
-// The vibrato of the multi patches has the same waves, without SAMPLE
-constexpr std::array<const char*, 7> LFO_WAVES{
+const std::vector<std::string> LFO_WAVES = {
 	"TRIANGLE", "UP SAW", "DOWN SAW", "SQUARE", "RANDOM", "NOISE", "SAMPLE"};
-constexpr std::array<const char*, 6> VIBRATO_WAVES{
+const int LFO_WAVE_SAMPLE = 6;
+
+// The LFO that triggers an envelope or a ramp
+const std::vector<std::string> TRIGGER_LFOS = {"LFO1", "LFO2", "LFO3", "LFO4", "LFO5", "VIB"};
+
+// The vibrato belongs to the multi patch. It is an LFO without the SAMPLE wave.
+const std::vector<std::string> VIBRATO_WAVES = {
 	"TRIANGLE", "UP SAW", "DOWN SAW", "SQUARE", "RANDOM", "NOISE"};
+const std::vector<std::string> VIBRATO_SOURCES = {"OFF", "LEV2", "PED2"};
 
-constexpr std::array<const char*, 6> LFO_TRIGGER_SOURCES{"LFO1", "LFO2", "LFO3", "LFO4", "LFO5", "VIB"};
-
-constexpr std::array<const char*, 3> VIBRATO_SOURCES{"OFF", "LEV2", "PED2"};
-
-constexpr std::array<const char*, 6> ZONE_MODES{
+const std::vector<std::string> ZONE_MODES = {
 	"ROTATE", "REASSIGN", "RESET", "UNI-LOW", "UNI-HIGH", "UNI-LAST"};
 
-// The eighth position takes the voice out of the stereo mix:
-// "DIR", its own output, on the Xpander; "OFF" on the Matrix-12
-constexpr std::array<const char*, 8> PAN_POSITIONS{
+// Positions from left to right. The last one takes the voice out of the stereo
+// mix: it is called DIR on the Xpander and OFF on the Matrix-12.
+const std::vector<std::string> PAN_POSITIONS = {
 	"LEFT", "LF2", "LF1", "MID", "RT1", "RT2", "RIGHT", "DIR"};
-constexpr int PAN_OUT_OF_MIX = 7;
+const int PAN_OUT_OF_MIX = 7;
 
-// Bit fields
-struct Flag {
-	int mask;
-	const char* name;
-};
-constexpr std::array<Flag, 4> FIXED_MODULATION_FLAGS{{
-	{0x01, "KEYBD"}, {0x02, "LAG"}, {0x04, "LEV1"}, {0x08, "VIB"}}};
-constexpr std::array<Flag, 5> VCO_WAVE_FLAGS{{
-	{0x01, "TRI"}, {0x02, "SAW"}, {0x04, "PULSE"}, {0x08, "SYNC"}, {0x10, "NOISE"}}};
-
-constexpr int LAG_LEGATO = 0x01;
-constexpr int LAG_EXPO = 0x02;			// LINEAR if not EXPO
-constexpr int LAG_EQUAL_TIME = 0x04;
-
-constexpr int ENVELOPE_RESET = 0x01;	// 0x02 is not used
-constexpr int ENVELOPE_MULTI = 0x04;	// SINGLE if not MULTI
-constexpr int ENVELOPE_GATED = 0x08;
-constexpr int ENVELOPE_EXTRIG = 0x10;
-constexpr int ENVELOPE_LFOTRIG = 0x20;
-constexpr int ENVELOPE_DADR = 0x40;
-constexpr int ENVELOPE_FREERUN = 0x80;
-
-constexpr int RAMP_GATED = 0x01;
-constexpr int RAMP_LFOTRIG = 0x02;
-constexpr int RAMP_EXTRIG = 0x04;
-constexpr int RAMP_MULTI = 0x08;		// SINGLE if not MULTI
-
-// Limits of the values
-struct Range {
-	int low;
-	int high;
-	constexpr bool contains(int value) const { return value >= low && value <= high; }
-};
-constexpr Range TRANSPOSE_RANGE{-36, 24};	// semitones
-constexpr Range DETUNE_RANGE{-31, 31};		// Matrix-12 only
-constexpr Range LEVEL_RANGE{0, 63};			// volume, vibrato speed, amplitude and amounts
-constexpr Range SWITCH_RANGE{0, 1};
-constexpr Range NOTE_RANGE{0, 127};
-constexpr Range PROGRAM_RANGE{0, 99};
-constexpr Range ZONE_INPUT_RANGE{0, 16};	// MIDI channels 1 to 16, then OMNI
-constexpr int ZONE_INPUT_OMNI = 16;
-constexpr Range NAME_RANGE{32, 95};			// ASCII, space to underscore
-constexpr std::size_t NAME_LENGTH = 8;
+// The name of a code, or "?31" if the code 31 is not in the list
+std::string nameOf(const std::vector<std::string>& names, int code);
 
 //============================================================================
-// SINGLE PATCH (the same dump for the Xpander and the Matrix-12)
+// BIT FIELDS
 //============================================================================
+// Some values hold several switches, one in each bit.
 
-struct Vco { int freq, detune, pulseWidth, volume, fixedModulations, waves; };
-struct Vcf { int freq, resonance, mode, vca1, vca2, fixedModulations; };
-struct FmLag { int fmAmp, fmDestination, lagInput, lagRate, lagMode; };
-struct Lfo { int speed, retriggerMode, lag, wave, retriggerPoint, sampledSource, amp; };
-struct Envelope { int flags, triggerLfo, delay, attack, decay, sustain, release, amp; };
-struct Track { int input; std::array<int, 5> points; };
-struct Ramp { int rate, flags, triggerLfo; };
+// What moves the frequency of an oscillator or of the filter
+const int FOLLOW_KEYBOARD = 0x01;
+const int FOLLOW_LAG = 0x02;
+const int FOLLOW_LEVER1 = 0x04;
+const int FOLLOW_VIBRATO = 0x08;
+
+const int VCO_TRIANGLE = 0x01;
+const int VCO_SAW = 0x02;
+const int VCO_PULSE = 0x04;
+const int VCO_SYNC = 0x08;
+const int VCO_NOISE = 0x10;
+
+const int LAG_LEGATO = 0x01;
+const int LAG_EXPO = 0x02;			// if not set: LINEAR
+const int LAG_EQUAL_TIME = 0x04;
+
+const int ENVELOPE_RESET = 0x01;	// 0x02 is not used
+const int ENVELOPE_MULTI = 0x04;	// if not set: SINGLE
+const int ENVELOPE_GATED = 0x08;
+const int ENVELOPE_EXTRIG = 0x10;
+const int ENVELOPE_LFOTRIG = 0x20;
+const int ENVELOPE_DADR = 0x40;
+const int ENVELOPE_FREERUN = 0x80;
+
+const int RAMP_GATED = 0x01;
+const int RAMP_LFOTRIG = 0x02;
+const int RAMP_EXTRIG = 0x04;
+const int RAMP_MULTI = 0x08;		// if not set: SINGLE
+
+//============================================================================
+// SINGLE PATCH
+//============================================================================
+// The Xpander and the Matrix-12 send the same dump for a single patch. Nothing
+// in it tells which of the two sent it.
+
+const int VCO_COUNT = 2;
+const int LFO_COUNT = 5;
+const int ENVELOPE_COUNT = 5;
+const int TRACK_COUNT = 3;
+const int TRACK_POINT_COUNT = 5;
+const int RAMP_COUNT = 4;
+const int MODULATION_COUNT = 20;
+
+struct Vco {
+	int frequency;	// semitones
+	int detune;		// -31 to +31
+	int pulseWidth;
+	int volume;
+	int follows;	// bits FOLLOW_...
+	int waves;		// bits VCO_...
+};
+
+struct Vcf {
+	int frequency;
+	int resonance;
+	int mode;		// FILTER_MODES
+	int vca1;
+	int vca2;
+	int follows;	// bits FOLLOW_...
+};
+
+struct FmLag {
+	int fmAmplitude;
+	int fmDestination;	// FM_DESTINATIONS
+	int lagInput;		// MODULATION_SOURCES
+	int lagRate;
+	int lagMode;		// bits LAG_...
+};
+
+struct Lfo {
+	int speed;
+	int retriggerMode;	// LFO_RETRIGGER_MODES
+	int lag;			// 1 if on
+	int wave;			// LFO_WAVES
+	int retriggerPoint;
+	int sampledSource;	// MODULATION_SOURCES, used by the SAMPLE wave only
+	int amplitude;
+};
+
+struct Envelope {
+	int flags;			// bits ENVELOPE_...
+	int triggerLfo;		// TRIGGER_LFOS, used if ENVELOPE_LFOTRIG is set
+	int delay;
+	int attack;
+	int decay;
+	int sustain;
+	int release;
+	int amplitude;
+};
+
+struct Track {
+	int input;			// MODULATION_SOURCES
+	int points[TRACK_POINT_COUNT];
+};
+
+struct Ramp {
+	int rate;
+	int flags;			// bits RAMP_...
+	int triggerLfo;		// TRIGGER_LFOS, used if RAMP_LFOTRIG is set
+};
 
 struct Modulation {
-	int source;
+	bool isUsed;		// if false, the other values mean nothing
+	int source;			// MODULATION_SOURCES
 	int amount;			// -63 to +63
 	bool isQuantized;
-	int destination;
-
-	// Entries that are not used hold codes out of range
-	bool isUsed() const {
-		return source < static_cast<int>(MODULATION_SOURCES.size())
-			&& destination < static_cast<int>(MODULATION_DESTINATIONS.size());
-	}
+	int destination;	// MODULATION_DESTINATIONS
 };
 
 struct SinglePatch {
-	int program = 0;
-	std::array<Vco, 2> vcos{};
-	Vcf vcf{};
-	FmLag fmLag{};
-	std::array<Lfo, 5> lfos{};
-	std::array<Envelope, 5> envelopes{};
-	std::array<Track, 3> tracks{};
-	std::array<Ramp, 4> ramps{};
-	std::array<Modulation, 20> modulations{};
-	std::string name;	// as received: may hold characters that cannot be displayed
-	std::vector<std::string> problems;	// codes that mean nothing
+	int program;		// 0 to 99
+	std::string name;	// 8 characters, as received: any byte is possible
+	Vco vcos[VCO_COUNT];
+	Vcf vcf;
+	FmLag fmLag;
+	Lfo lfos[LFO_COUNT];
+	Envelope envelopes[ENVELOPE_COUNT];
+	Track tracks[TRACK_COUNT];
+	Ramp ramps[RAMP_COUNT];
+	Modulation modulations[MODULATION_COUNT];
+
+	// The values that mean nothing, as text. Empty for a healthy patch.
+	std::vector<std::string> problems;
 };
 
 //============================================================================
@@ -234,88 +269,98 @@ struct SinglePatch {
 
 enum class Synth { Xpander, Matrix12 };
 
-struct MultiVoice {
-	int transpose = 0;
-	int volume = 0;
-	int pan = 0;
-	int source = 0;	// see describeSource()
-	std::optional<int> detune;		// Matrix-12 only: the Xpander has none
-	std::optional<int> singlePatch;	// not known for the Matrix-12: absent from its assumed layout
+const int TRANSPOSE_MIN = -36;	// semitones
+const int TRANSPOSE_MAX = 24;
+const int DETUNE_MIN = -31;
+const int DETUNE_MAX = 31;
+const int LEVEL_MAX = 63;		// volume, speed, amplitude, amount
+const int NOTE_MAX = 127;
+const int PROGRAM_MAX = 99;
+const int ZONE_INPUT_OMNI = 16;	// 0 to 15 are the MIDI channels 1 to 16
+
+const int SINGLE_NOT_KNOWN = -1;
+
+// What plays a voice: a zone, a control voltage input (Xpander only), or
+// directly a MIDI channel
+enum class SourceKind { Zone, ControlVoltage, MidiChannel, Invalid };
+struct VoiceSource {
+	SourceKind kind;
+	int number;	// from 1. If the kind is Invalid: the value found in the dump
 };
 
+struct MultiVoice {
+	int transpose;
+	int volume;
+	int pan;			// PAN_POSITIONS
+	int detune;			// Matrix-12 only: 0 for the Xpander, which has none
+	int sourceValue;	// as in the dump
+	VoiceSource source;	// what this value means
+	int singlePatch;	// 0 to 99, or SINGLE_NOT_KNOWN for a Matrix-12
+};
+
+// A zone plays its voices with the notes of one MIDI channel, or of all of
+// them (OMNI), between two limits
 struct MultiZone {
-	int input = 0;	// 0 to 15: MIDI channels 1 to 16; 16: OMNI
-	int low = 0;	// MIDI notes
-	int high = 0;
-	int mode = 0;
-	std::optional<int> options;	// Matrix-12 only, order of the bits not known
+	int input;		// 0 to 15: MIDI channels 1 to 16; 16: OMNI
+	int lowNote;
+	int highNote;
+	int mode;		// ZONE_MODES
+	int options;	// Matrix-12 only. Switches whose order is not known
 };
 
 struct Vibrato {
-	int speed = 0, lag = 0, wave = 0, amp = 0;
-	int speedSource = 0, ampSource = 0;
-	int speedAmount = 0, ampAmount = 0;
+	int speed;
+	int lag;				// 1 if on
+	int wave;				// VIBRATO_WAVES
+	int amplitude;
+	int speedSource;		// VIBRATO_SOURCES: what moves the speed
+	int amplitudeSource;
+	int speedAmount;		// how much
+	int amplitudeAmount;
 };
 
 struct MultiPatch {
-	Synth synth = Synth::Xpander;
-	int program = 0;
-	std::vector<MultiVoice> voices;	// 6, or 12 for the Matrix-12
-	std::vector<MultiZone> zones;	// 3, or 6 for the Matrix-12
+	Synth synth;
+	int program;
+	std::string name;				// 8 characters, as received
+	std::vector<MultiVoice> voices;	// 6, or 12 for a Matrix-12
+	std::vector<MultiZone> zones;	// 3, or 6 for a Matrix-12
 	Vibrato vibrato;
-	std::string name;
-	std::vector<std::string> problems;	// values that no setting gives
 
-	bool isValid() const { return problems.empty(); }
+	// The values that the synthesizer never sets, as text. A multi patch that was
+	// never programmed has many of them. Empty for a healthy patch.
+	std::vector<std::string> problems;
 };
 
-// What plays a voice
-struct VoiceSource {
-	enum class Kind { Zone, ControlVoltage, MidiChannel, Invalid };
-	Kind kind;
-	int number;	// from 1; the value itself when it is invalid
-};
-// Xpander: 0-2 zones 1-3, 3-8 CV 1-6, 9-24 MIDI channels 1-16
-// Matrix-12 (assumed): 0-5 zones 1-6, 6-21 MIDI channels 1-16
-VoiceSource describeSource(Synth synth, int source);
-
 //============================================================================
-// DECODING
+// CONTENT OF A FILE
 //============================================================================
 
-// A patch dump that was not decoded: its size is not the expected one
+// A patch dump that could not be decoded because its size is not the known one
 struct UndecodedDump {
-	std::size_t offset;			// place in the file
 	std::string description;
-	std::vector<int> values;	// two bytes each
+	std::vector<int> values;
 };
 
-// What a file holds
 struct SysExFile {
-	std::size_t size = 0;
-	std::size_t messageCount = 0;		// complete or not
+	int byteCount = 0;
+	int messageCount = 0;				// all the messages, complete or not
 	std::vector<SinglePatch> singles;	// in the order of the file
 	std::vector<MultiPatch> multis;
 	std::vector<UndecodedDump> undecoded;
-	std::vector<std::string> truncated;	// messages that stop before their end
-	std::size_t otherOberheimMessages = 0;
-	std::size_t foreignMessages = 0;	// other makers
-	std::size_t strayBytes = 0;			// outside of any system exclusive message
-	std::size_t missingEnds = 0;		// dumps decoded although their F7 is missing
-
-	// The last dump of this number, as the memory of a synthesizer would keep it;
-	// nullptr if there is none
-	const SinglePatch* findSingle(int program) const;
+	std::vector<std::string> truncated;	// messages cut before their end, as text
+	int missingEndCount = 0;			// patches decoded although their F7 is missing
+	int otherOberheimCount = 0;			// Oberheim messages that are not patches
+	int otherMakerCount = 0;
+	int strayByteCount = 0;				// bytes outside of any message
 };
 
-// Two bytes (bits 0 to 6, then bit 7) to one value. The other bits are ignored.
-constexpr int unpack(std::uint8_t low, std::uint8_t high) {
-	return (low & 0x7F) | ((high & 0x01) << 7);
-}
+// Decodes the whole content of a file. Any content is accepted.
+SysExFile decodeFile(const std::vector<unsigned char>& bytes);
 
-// Any content is accepted: what is not a patch dump is counted and skipped.
-SysExFile decodeFile(const Bytes& bytes);
-
-}	// namespace xpander
+// The single patch with this number, or nullptr if it is not in the file.
+// If the file has several, the last one: it is the one that a synthesizer
+// would keep after receiving the file.
+const SinglePatch* findSingle(const SysExFile& file, int program);
 
 #endif	// XPANDER_SYSEX_H

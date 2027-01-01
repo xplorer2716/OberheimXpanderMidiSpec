@@ -14,8 +14,11 @@
 //along with XpanderPatchViewer.
 
 //============================================================================
-// What a multi patch means for a player (who plays what, splits and layers) and
-// how the patches of a file refer to each other. Nothing here displays anything.
+// WHAT A MULTI PATCH MEANS
+//
+// Once a multi patch is decoded, some questions remain for a musician: which
+// voices play together, on which notes, and which single patches are used.
+// These functions answer them. They do not display anything.
 //============================================================================
 
 #ifndef PATCH_ANALYSIS_H
@@ -23,57 +26,37 @@
 
 #include "XpanderSysEx.h"
 
-#include <map>
-#include <set>
 #include <string>
 #include <vector>
 
-namespace xpander {
-
-// Voices played together by one source: a zone, a MIDI channel or a CV input
+// Voices that are played by the same source: a zone, a CV input or a MIDI channel
 struct Part {
 	VoiceSource source;
-	int channel;			// 1 to 16, ALL_CHANNELS, or NO_CHANNEL for a CV input
-	int low;				// MIDI notes
-	int high;
-	std::vector<int> voices;	// from 1
-
-	static constexpr int ALL_CHANNELS = 0;
-	static constexpr int NO_CHANNEL = -1;
+	int channel;				// MIDI channel 1 to 16, or one of the two below
+	int lowNote;
+	int highNote;
+	std::vector<int> voices;	// numbers of the voices, from 1
 };
+const int ALL_CHANNELS = 0;		// a zone whose input is OMNI
+const int NO_CHANNEL = -1;		// a CV input
 
-// The parts of a multi patch, zones first. Zones without voice and voices
-// whose source is invalid are left out.
+// The parts of a multi patch: zones first, then CV inputs, then MIDI channels.
+// A source without voice makes no part.
 std::vector<Part> findParts(const MultiPatch& multi);
 
-// Zones, from 1, that no voice uses
-std::vector<int> findSilentZones(const MultiPatch& multi);
-
-// Two parts that can be played from the same MIDI channel
+// Two parts that listen to the same MIDI channel. If some notes play both, it is
+// a layer. Else it is a split: each part has its own notes.
 struct Relation {
-	std::size_t first;	// places in the result of findParts()
-	std::size_t second;
-	bool isLayer;		// some notes play both; else a split of the keyboard
-	int low;			// notes played by both, for a layer
-	int high;
+	int firstPart;	// places in the list of the parts, from 0
+	int secondPart;
+	bool isLayer;
+	int lowNote;	// for a layer, the notes that play both parts
+	int highNote;
 };
 std::vector<Relation> findRelations(const std::vector<Part>& parts);
 
-// Which single patches are used by which multi patches. Only the multi patches
-// that are valid count: the others hold numbers that mean nothing.
-struct SingleUses {
-	std::map<int, std::set<int>> multisBySingle;	// program numbers
-	std::set<int> missing;	// used, but not in the file
-	std::set<int> unused;	// in the file, but not used
-};
-SingleUses findSingleUses(const SysExFile& file);
-
-// "60 (C4)", middle C being C4
-std::string describeNote(int note);
-
-// "00-12 15 20-99", each number preceded by the prefix
-std::string describeNumbers(const std::set<int>& numbers, const std::string& prefix);
-
-}	// namespace xpander
+// The numbers of the multi patches that use this single patch. The multi patches
+// with problems are left out: their numbers cannot be trusted.
+std::vector<int> findMultisUsing(const SysExFile& file, int singleProgram);
 
 #endif	// PATCH_ANALYSIS_H

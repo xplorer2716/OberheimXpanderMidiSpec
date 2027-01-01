@@ -14,72 +14,38 @@
 //along with XpanderPatchViewer.
 
 //============================================================================
-// Display of the decoded patches: plain ASCII, 100 columns at most, with or
-// without colours.
+// DISPLAY OF THE PATCHES
+//
+// Plain text, 100 columns at most. Nothing here knows the MIDI protocol: if you
+// only want to understand the dumps, you can skip this file.
 //============================================================================
 
 #ifndef PATCH_PRINTER_H
 #define PATCH_PRINTER_H
 
-#include "PatchAnalysis.h"
 #include "XpanderSysEx.h"
 
-#include <iosfwd>
-#include <string>
+#include <cstdio>
 
-namespace xpander {
+const int DISPLAY_WIDTH = 100;
 
-class PatchPrinter {
-public:
-	static constexpr std::size_t WIDTH = 100;
-
-	PatchPrinter(std::ostream& out, const SysExFile& file, bool useColours);
-
-	// Every patch of the file, one line or less each
-	void printList();
-
-	// What the file holds, and how its patches refer to each other
-	void printSynthesis();
-
-	// Everything about one patch
-	void printSingle(const SinglePatch& patch);
-	void printMulti(const MultiPatch& multi);
-
-	// The values of the dumps whose size is not the expected one
-	void printUndecoded();
-
-private:
-	enum class Style { Title, Header, Warning, Dim };
-	std::string styled(Style style, const std::string& text) const;
-
-	void printTitle(const std::string& text);
-	void printHeader(const std::string& text);
-	void printWarning(const std::string& text);
-	// "label   text", the text being cut into lines of the right width
-	void printField(const std::string& label, const std::string& text);
-
-	std::string describeSingleOf(const MultiVoice& voice) const;
-
-	void printSingleList();
-	void printMultiList();
-	void printVcos(const SinglePatch& patch);
-	void printLfos(const SinglePatch& patch);
-	void printEnvelopes(const SinglePatch& patch);
-	void printTracksAndRamps(const SinglePatch& patch);
-	void printModulations(const SinglePatch& patch);
-	void printVoices(const MultiPatch& multi);
-	void printVibrato(const Vibrato& vibrato);
-	void printZones(const MultiPatch& multi);
-	void printMultiSynthesis(const MultiPatch& multi);
-	void printMultiCounts();
-	void printSingleUses();
-	void printOtherMessages();
-
-	std::ostream& _out;
-	const SysExFile& _file;
-	bool _useColours;
+// Where to write, and how
+struct Output {
+	std::FILE* file;	// stdout, or a file opened for writing
+	bool useColours;	// only for a console that understands them
 };
 
-}	// namespace xpander
+// All the patches of the file, in short
+void printList(const Output& output, const SysExFile& file);
+
+// One patch in full. A multi patch needs the file to name its single patches.
+void printSingle(const Output& output, const SinglePatch& patch);
+void printMulti(const Output& output, const MultiPatch& multi, const SysExFile& file);
+
+// The values of the dumps that could not be decoded
+void printUndecoded(const Output& output, const SysExFile& file);
+
+// What the file holds, which single patches are used, what was skipped
+void printSynthesis(const Output& output, const SysExFile& file);
 
 #endif	// PATCH_PRINTER_H

@@ -928,11 +928,11 @@ If you own a Matrix-12, a dump of all its patches with what its screen shows for
 
 ## Source code
 
-The folder `src/XpanderPatchViewer` holds commented example code, in portable C++17 without any dependency, published under the GNU General Public License V3. It was kept simple so that it can be translated into another language.
+The folder `src/XpanderPatchViewer` holds commented example code, in portable C++17 without any dependency, published under the GNU General Public License V3. It was kept simple, and its comments explain the protocol with examples in bytes, so that it can be translated into another language. To implement the protocol, only the two `XpanderSysEx` files matter.
 
 | File | Content |
 | --- | --- |
-| `XpanderSysEx.h`, `XpanderSysEx.cpp` | constants, value names, structures, decoding of the dumps. Start here |
+| `XpanderSysEx.h`, `XpanderSysEx.cpp` | what a patch holds, then the decoding of the dumps. Start here |
 | `PatchAnalysis.h`, `PatchAnalysis.cpp` | what a multi patch means: who plays what, splits, layers, single patches used |
 | `PatchPrinter.h`, `PatchPrinter.cpp` | display |
 | `XpanderPatchViewer.cpp` | command line |
@@ -972,12 +972,12 @@ Output for one of the two multi patches set by hand:
 ```text
 == MULTI 01 "ABCDEFGH" for Xpander =================================================================
   VOICE  SINGLE PATCH          PLAYED BY    TRANSPOSE  VOLUME  PAN
-    1    01 (not in this file) Zone 1              +1      11  [O------] LEFT
-    2    22 (not in this file) Zone 3              +2      12  [-O-----] LF2
-    3    23 (not in this file) CV 1                +3      13  [--O----] LF1
-    4    24 (not in this file) CV 6                -1      14  [---O---] MID
-    5    25 (not in this file) MIDI ch 1           -2      15  [----O--] RT1
-    6    26 (not in this file) MIDI ch 16          -3      16  [-----O-] RT2
+    1    01 (not in this file) Zone 1              +1      11  LEFT
+    2    22 (not in this file) Zone 3              +2      12  LF2
+    3    23 (not in this file) CV 1                +3      13  LF1
+    4    24 (not in this file) CV 6                -1      14  MID
+    5    25 (not in this file) MIDI ch 1           -2      15  RT1
+    6    26 (not in this file) MIDI ch 16          -3      16  RT2
   ZONE   INPUT        LOW NOTE    HIGH NOTE   MODE       VOICES
     1    MIDI ch 1    30 (F#1)    40 (E2)     ROTATE     1
     2    MIDI ch 5    50 (D3)     60 (C4)     ROTATE     none
@@ -995,15 +995,14 @@ Output for one of the two multi patches set by hand:
     Layer         Zone 1 + MIDI ch 1: play together on notes 30 (F#1) to 40 (E2)
     Layer         Zone 3 + MIDI ch 1: play together on notes 70 (A#4) to 80 (G#5)
     Layer         Zone 3 + MIDI ch 16: play together on notes 70 (A#4) to 80 (G#5)
-    Silent zones  2 (no voice)
 
 == SYNTHESIS =======================================================================================
-  File            123 bytes, 1 system exclusive message
+  File            123 bytes, system exclusive messages: 1
   Synthesizer     Xpander, told by the multi patches
   Multi patches   1: 1 for Xpander, 0 for Matrix-12
                   valid: M01
   Singles missing 6 used but not in this file: S01 S22-S26
-  Skipped         nothing
+  Skipped         other Oberheim messages: 0, other makers: 0, bytes outside of any message: 0
 ```
 
 Output for a single patch:
@@ -1029,13 +1028,17 @@ Output for a single patch:
    3      0      0      0      63       0    63   SINGLE
    4      0      0      0      63       0    63   SINGLE
    5      0      0      0      63       0    63   SINGLE
-  TRACK   INPUT   POINTS 1 TO 5              RAMP    RATE   MODE
-   1        KBD     0  15  31  47  63         1        31   SINGLE
-   2        KBD     0  15  31  47  63         2        31   SINGLE
-   3        KBD     0  15  31  47  63         3        31   SINGLE
-                                              4        31   SINGLE
+  TRACK   INPUT   POINTS 1 TO 5
+   1        KBD     0  15  31  47  63
+   2        KBD     0  15  31  47  63
+   3        KBD     0  15  31  47  63
+  RAMP     RATE   MODE
+   1         31   SINGLE
+   2         31   SINGLE
+   3         31   SINGLE
+   4         31   SINGLE
   MODULATIONS: 2 of 20 (source > destination, amount)
-   ENV1 > VCF_FRQ   +32            ENV2 > VCA2_VOL  +63
+   ENV1 > VCF_FRQ   +32            ENV2 > VCA2_VOL  +63         
 ```
 
 # DECIMAL/HEXADECIMAL/BINARY CONVERSION TABLE (unsigned values)
