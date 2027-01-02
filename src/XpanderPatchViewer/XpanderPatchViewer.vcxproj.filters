@@ -11,18 +11,30 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="stdafx.cpp">
+    <ClCompile Include="HtmlExport.cpp">
       <Filter>sources</Filter>
     </ClCompile>
-    <ClCompile Include="XpanderSinglePatchViewer.cpp">
+    <ClCompile Include="PatchAnalysis.cpp">
+      <Filter>sources</Filter>
+    </ClCompile>
+    <ClCompile Include="PatchPrinter.cpp">
+      <Filter>sources</Filter>
+    </ClCompile>
+    <ClCompile Include="XpanderPatchViewer.cpp">
+      <Filter>sources</Filter>
+    </ClCompile>
+    <ClCompile Include="XpanderSysEx.cpp">
       <Filter>sources</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="stdafx.h">
+    <ClInclude Include="HtmlExport.h">
       <Filter>headers</Filter>
     </ClInclude>
-    <ClInclude Include="targetver.h">
+    <ClInclude Include="PatchAnalysis.h">
+      <Filter>headers</Filter>
+    </ClInclude>
+    <ClInclude Include="PatchPrinter.h">
       <Filter>headers</Filter>
     </ClInclude>
     <ClInclude Include="XpanderSysEx.h">

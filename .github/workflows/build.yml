@@ -1,0 +1,105 @@
+# Builds and tests the viewer, and makes the PDF of the README.
+#
+# To publish a release: Actions > Build > Run workflow, on main. No version is
+# typed: it is the date of the commit, as in XplorerEditor. The release is then
+# created with its tag, the program and the PDF.
+
+name: Build
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+    - uses: actions/checkout@v4
+
+    - id: version
+      name: Version, from the date of the commit
+      run: |
+        version="$(TZ=UTC git log -1 --format=%cd --date=format-local:'%Y.%m.%d-%H%M')"
+        if [ "$GITHUB_REF" != refs/heads/main ]; then version="$version-test"; fi
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+        echo "VERSION=$version" >> "$GITHUB_ENV"
+
+    # First, because it is the fastest: a broken link in the README stops here
+    - name: Make the PDF of the README
+      env:
+        PYTHONUTF8: 1
+      run: |
+        python -m venv "$RUNNER_TEMP/pdf"
+        python="$RUNNER_TEMP/pdf/Scripts/python.exe"
+        "$python" -m pip install --quiet --disable-pip-version-check --only-binary :all: -r docs/pdf/requirements.txt
+        "$python" docs/pdf/build_pdf.py --version "$VERSION" --output "dist/OberheimXpanderMidiSpec-$VERSION.pdf"
+
+    # With the static runtime, the program works without the Visual C++ runtime
+    - name: Build
+      run: |
+        cmake -S src/XpanderPatchViewer -B build -A x64 -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+        cmake --build build --config Release --parallel
+
+    - name: Test
+      run: ctest --test-dir build -C Release --output-on-failure
+
+    - name: Package the viewer
+      run: |
+        mkdir XpanderPatchViewer
+        cp build/Release/XpanderPatchViewer.exe build/Release/report.html LICENSE XpanderPatchViewer/
+        cp -r src/XpanderPatchViewer/report/licenses XpanderPatchViewer/
+        7z a "dist/XpanderPatchViewer-$VERSION-windows-x64.zip" XpanderPatchViewer
+        cp src/XpanderPatchViewer/tests/data/xpander-multi-witness-m01.syx "$RUNNER_TEMP/test.syx"
+        XpanderPatchViewer/XpanderPatchViewer.exe "$RUNNER_TEMP/test.syx" --html
+        grep -q ABCDEFGH "$RUNNER_TEMP/test.html"
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: release-files
+        path: dist/
+        if-no-files-found: error
+
+  release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0    # the notes list the commits since the last tag
+
+    - uses: actions/download-artifact@v4
+      with:
+        name: release-files
+        path: dist
+
+    - name: Publish the release
+      env:
+        GH_TOKEN: ${{ github.token }}
+        VERSION: ${{ needs.build.outputs.version }}
+      run: |
+        if gh release view "$VERSION" >/dev/null 2>&1; then
+          echo "::error::this commit is already released as $VERSION"
+          exit 1
+        fi
+        {
+          previous="$(git describe --tags --abbrev=0 2>/dev/null || true)"
+          echo "## Changes${previous:+ since $previous}"
+          echo
+          git log --no-merges --pretty='- %s (%h)' ${previous:+"$previous..HEAD"}
+          cat .github/release-notes.md
+        } > notes.md
+        gh release create "$VERSION" dist/* --target "$GITHUB_SHA" --latest --title "$VERSION" --notes-file notes.md
