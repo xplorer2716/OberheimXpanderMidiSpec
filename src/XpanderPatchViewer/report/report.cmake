@@ -2,6 +2,8 @@
 # The style, the scripts and the libraries are all put inside, so that a page works
 # alone and without network.
 #
+# If a version changes here, change it in page.html, and its text in "licenses".
+#
 # The libraries are downloaded once, in the build folder. Without network, the
 # program is built all the same, only --html does not work.
 

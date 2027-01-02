@@ -58,6 +58,7 @@ jobs:
       run: |
         mkdir XpanderPatchViewer
         cp build/Release/XpanderPatchViewer.exe build/Release/report.html LICENSE XpanderPatchViewer/
+        cp -r src/XpanderPatchViewer/report/licenses XpanderPatchViewer/
         7z a "dist/XpanderPatchViewer-$VERSION-windows-x64.zip" XpanderPatchViewer
         cp src/XpanderPatchViewer/tests/data/xpander-multi-witness-m01.syx "$RUNNER_TEMP/test.syx"
         XpanderPatchViewer/XpanderPatchViewer.exe "$RUNNER_TEMP/test.syx" --html
