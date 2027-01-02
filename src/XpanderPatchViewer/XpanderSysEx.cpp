@@ -517,6 +517,8 @@ static void decodeMessage(const Message& message, SysExFile& file) {
 	if (!message.hasEnd) {
 		file.missingEndCount++;
 	}
+	file.patchDumps.insert(file.patchDumps.end(), bytes.begin(), bytes.end());
+	file.patchDumps.push_back(0xF7);	// "bytes" never has it
 	const std::vector<int> values = readValues(bytes);
 	if (valueCount == SINGLE_VALUE_COUNT) {
 		file.singles.push_back(decodeSingle(program, values));

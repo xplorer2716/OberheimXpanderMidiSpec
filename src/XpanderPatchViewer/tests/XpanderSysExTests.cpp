@@ -444,7 +444,14 @@ static void testOtherMessages() {
 	checkEqual(file.strayByteCount, 5, "bytes outside of the messages");
 	display(file);
 
+	// Only the three patches are kept: without the clock, and with the missing F7
+	Bytes expected = single;
+	append(expected, single);
+	append(expected, single);
+	check(file.patchDumps == expected, "the clean file holds the patches only");
+
 	const SysExFile empty = decodeFile({});
+	check(empty.patchDumps.empty(), "no patch to keep in an empty file");
 	checkEqual(empty.messageCount, 0, "empty file");
 	display(empty);
 }
@@ -472,6 +479,15 @@ static void testDamagedFiles() {
 		const SysExFile file = decodeFile(damaged);
 		display(file);
 		toJson(file, "damaged");
+
+		// Once clean, a file has the same patches and nothing left to remove
+		const SysExFile clean = decodeFile(file.patchDumps);
+		check(clean.patchDumps == file.patchDumps, "cleaning twice changes nothing");
+		check(clean.singles.size() == file.singles.size() && clean.multis.size() == file.multis.size(),
+			"the clean file has all the patches");
+		checkEqual(clean.messageCount, static_cast<int>(clean.singles.size() + clean.multis.size()),
+			"the clean file has no other message");
+		checkEqual(clean.strayByteCount, 0, "the clean file has no byte outside of the messages");
 	}
 }
 
@@ -610,6 +626,7 @@ static void testBackup(const std::string& fileName) {
 	checkEqual(static_cast<int>(file.undecoded.size()), 0, "messages of a wrong size in the backup");
 	checkEqual(static_cast<int>(file.truncated.size()), 0, "truncated messages in the backup");
 	checkEqual(file.strayByteCount, 0, "bytes outside of the messages in the backup");
+	check(file.patchDumps == loadFile(fileName), "the backup is already clean");
 	display(file);
 }
 
