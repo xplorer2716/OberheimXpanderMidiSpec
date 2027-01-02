@@ -24,6 +24,8 @@
 // Each test builds or loads some bytes, decodes them, and compares the result
 // with what is expected. check() counts the failures. Start with testWitness():
 // it is the one that proves the format of the multi patch.
+//
+// Tests FTR-SYX-001, FTR-ANA-001, FTR-CON-001, FTR-WEB-001, FTR-CLN-001
 //============================================================================
 
 #include "HtmlExport.h"
@@ -46,6 +48,7 @@ typedef std::vector<unsigned char> Bytes;
 static int checkCount = 0;
 static int failureCount = 0;
 
+// Tests RQ-BLD-003
 static void check(bool isRight, const std::string& what) {
 	checkCount++;
 	if (!isRight) {
@@ -55,10 +58,12 @@ static void check(bool isRight, const std::string& what) {
 }
 
 // Compares two numbers, and shows both if they differ
+// Tests RQ-BLD-003
 static void checkEqual(int found, int expected, const std::string& what) {
 	check(found == expected, what + ": " + std::to_string(found) + ", expected " + std::to_string(expected));
 }
 
+// Tests RQ-SYX-001
 static Bytes loadFile(const std::string& fileName) {
 	Bytes bytes;
 	std::ifstream stream(fileName, std::ios::binary);
@@ -70,6 +75,7 @@ static Bytes loadFile(const std::string& fileName) {
 	return bytes;
 }
 
+// Tests RQ-SYX-001
 static void append(Bytes& bytes, const Bytes& more) {
 	for (unsigned char byte : more) {
 		bytes.push_back(byte);
@@ -77,6 +83,7 @@ static void append(Bytes& bytes, const Bytes& more) {
 }
 
 // The first bytes of a message
+// Tests RQ-SYX-008
 static Bytes firstBytes(const Bytes& bytes, int count) {
 	Bytes result;
 	for (int i = 0; i < count; i++) {
@@ -86,6 +93,7 @@ static Bytes firstBytes(const Bytes& bytes, int count) {
 }
 
 // The reverse of the decoding: each value from 0 to 255 makes two bytes
+// Tests RQ-SYX-003
 static Bytes makeDump(int device, int type, int program, const std::vector<int>& values) {
 	Bytes bytes = {0xF0, 0x10};
 	bytes.push_back(static_cast<unsigned char>(device));
@@ -100,6 +108,7 @@ static Bytes makeDump(int device, int type, int program, const std::vector<int>&
 	return bytes;
 }
 
+// Tests RQ-SYX-004
 static std::vector<int> makeSingleValues() {
 	std::vector<int> values(SINGLE_VALUE_COUNT, 1);
 	for (int i = 188; i < 196; i++) {
@@ -108,12 +117,14 @@ static std::vector<int> makeSingleValues() {
 	return values;
 }
 
+// Tests RQ-CON-001, RQ-CON-002
 static bool contains(const std::string& text, const std::string& part) {
 	return text.find(part) != std::string::npos;
 }
 
 // Everything the viewer can display, as one text. It is written to a file, then
 // read again.
+// Tests RQ-CON-001, RQ-CON-002, RQ-CON-003, RQ-CON-004, RQ-CON-005
 static std::string displayText(const SysExFile& file, bool useColours) {
 	const char* const fileName = "XpanderSysExTests.tmp";
 	Output output;
@@ -144,6 +155,7 @@ static std::string displayText(const SysExFile& file, bool useColours) {
 
 // Displays a file, whatever it holds. No line may be wider than the display, and
 // no character may disturb a console.
+// Tests RQ-CON-006, RQ-CON-009
 static std::string display(const SysExFile& file) {
 	const std::string text = displayText(file, false);
 	bool isPlain = true;
@@ -173,12 +185,14 @@ static std::string display(const SysExFile& file) {
 // that were written down in front of the instrument.
 //============================================================================
 
+// Tests RQ-SYX-005, RQ-SYX-006
 static void checkSource(const VoiceSource& source, SourceKind kind, int number, const std::string& what) {
 	check(source.kind == kind, what + " kind");
 	checkEqual(source.number, number, what + " number");
 }
 
 // What is the same in the two patches
+// Tests RQ-SYX-005
 static void checkWitness(const SysExFile& file) {
 	checkEqual(static_cast<int>(file.multis.size()), 1, "number of multi patches");
 	if (file.multis.size() != 1) {
@@ -228,6 +242,7 @@ static void checkWitness(const SysExFile& file) {
 }
 
 // What differs: pan, vibrato wave, zone modes, name
+// Tests RQ-SYX-005
 static void checkWitnessNames(const SysExFile& file, int program, const std::string& name, const std::string& wave,
 							  const std::vector<std::string>& pans, const std::vector<std::string>& modes) {
 	if (file.multis.size() != 1) {
@@ -245,6 +260,7 @@ static void checkWitnessNames(const SysExFile& file, int program, const std::str
 	}
 }
 
+// Tests RQ-SYX-005
 static void testWitness() {
 	const std::string folder = TEST_DATA_DIR;
 	const SysExFile first = decodeFile(loadFile(folder + "/xpander-multi-witness-m01.syx"));
@@ -262,6 +278,7 @@ static void testWitness() {
 // Single patch
 //============================================================================
 
+// Tests RQ-SYX-004, RQ-CON-001
 static void testSingle() {
 	std::vector<int> values = makeSingleValues();
 	values[1] = 225;	// VCO 1 detune: 225 - 256 = -31
@@ -295,6 +312,7 @@ static void testSingle() {
 }
 
 // All the values at 255: no list of names may be read after its end
+// Tests RQ-SYX-007, RQ-SYX-011, RQ-CON-007
 static void testValuesOutOfRange() {
 	const std::vector<int> values(SINGLE_VALUE_COUNT, 255);
 	const SysExFile file = decodeFile(makeDump(0x02, 0x00, 127, values));
@@ -306,6 +324,7 @@ static void testValuesOutOfRange() {
 }
 
 // Only bit 0 of the second byte counts: 2A 7E is 42, as 2A 00
+// Tests RQ-SYX-003
 static void testUnusedBits() {
 	Bytes bytes = makeDump(0x02, 0x00, 1, makeSingleValues());
 	bytes[6] = 0x2A;
@@ -321,6 +340,7 @@ static void testUnusedBits() {
 }
 
 // A name must not send commands to the console
+// Tests RQ-CON-006
 static void testUnsafeName() {
 	std::vector<int> values = makeSingleValues();
 	values[188] = 0x1B;	// escape
@@ -336,6 +356,7 @@ static void testUnsafeName() {
 // that the program follows the layout, not that this layout is right.
 //============================================================================
 
+// Tests RQ-SYX-006
 static std::vector<int> makeMatrix12Values() {
 	std::vector<int> values;
 	for (int bank = 0; bank < 2; bank++) {
@@ -369,6 +390,7 @@ static std::vector<int> makeMatrix12Values() {
 	return values;
 }
 
+// Tests RQ-SYX-006, RQ-SYX-008, RQ-CON-002, RQ-CON-005
 static void testMatrix12() {
 	std::vector<int> values = makeMatrix12Values();
 	checkEqual(static_cast<int>(values.size()), MATRIX12_MULTI_VALUE_COUNT, "number of values");
@@ -415,6 +437,7 @@ static void testMatrix12() {
 // Other messages, damaged files
 //============================================================================
 
+// Tests RQ-SYX-001, RQ-SYX-008, RQ-SYX-009, RQ-CLN-001, RQ-CLN-002, RQ-CLN-003
 static void testOtherMessages() {
 	const Bytes single = makeDump(0x02, 0x00, 5, makeSingleValues());
 	Bytes bytes = {0x00, 0x42};									// 2 bytes outside of any message
@@ -458,6 +481,7 @@ static void testOtherMessages() {
 
 // The program must never fail, whatever the file holds: first a file cut at every
 // place, then a file where 20 bytes are replaced by any value, 300 times.
+// Tests RQ-SYX-011, RQ-CLN-001, RQ-CLN-002
 static void testDamagedFiles() {
 	Bytes bytes = loadFile(std::string(TEST_DATA_DIR) + "/xpander-multi-witness-m01.syx");
 	append(bytes, makeDump(0x02, 0x00, 5, makeSingleValues()));
@@ -495,6 +519,7 @@ static void testDamagedFiles() {
 // Meaning of a multi patch, display
 //============================================================================
 
+// Tests RQ-ANA-001, RQ-ANA-002
 static void testAnalysis() {
 	// From the first witness: change what plays the voices, and the zones
 	SysExFile file = decodeFile(loadFile(std::string(TEST_DATA_DIR) + "/xpander-multi-witness-m01.syx"));
@@ -545,6 +570,7 @@ static void testAnalysis() {
 }
 
 // Which single patches are used
+// Tests RQ-ANA-003, RQ-CON-004
 static void testSingleUses() {
 	Bytes bytes = loadFile(std::string(TEST_DATA_DIR) + "/xpander-multi-witness-m01.syx");
 	append(bytes, makeDump(0x02, 0x00, 22, makeSingleValues()));
@@ -568,6 +594,7 @@ static void testSingleUses() {
 }
 
 // The colours add escape sequences, from ESC to the letter m, and nothing else
+// Tests RQ-CON-008
 static void testColours() {
 	const SysExFile file = decodeFile(loadFile(std::string(TEST_DATA_DIR) + "/xpander-multi-witness-m01.syx"));
 	const std::string plain = displayText(file, false);
@@ -590,6 +617,7 @@ static void testColours() {
 }
 
 // The names come from the file: they must not get out of the JSON, nor of the script
+// Tests RQ-WEB-001, RQ-WEB-002, RQ-WEB-003
 static void testHtml() {
 	std::vector<int> values = makeSingleValues();
 	const std::string name = "</A\"\\\x01 ";
@@ -618,6 +646,7 @@ static void testHtml() {
 	check(!writeHtml(templateName, pageName, "{}").empty(), "a missing template is an error");
 }
 
+// Tests RQ-SYX-001, RQ-SYX-004, RQ-CLN-002
 static void testBackup(const std::string& fileName) {
 	const SysExFile file = decodeFile(loadFile(fileName));
 	checkEqual(file.messageCount, 200, "messages of the backup");
@@ -630,6 +659,7 @@ static void testBackup(const std::string& fileName) {
 	display(file);
 }
 
+// Tests RQ-BLD-003
 int main(int argc, char* argv[]) {
 	testWitness();
 	testSingle();

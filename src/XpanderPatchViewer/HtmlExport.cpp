@@ -18,6 +18,8 @@
 //
 // Unlike the other files, this one is written for speed, not as an example. All
 // the JSON goes into a single buffer, without any temporary text.
+//
+// Implements FTR-WEB-001
 //============================================================================
 
 #include "HtmlExport.h"
@@ -36,12 +38,17 @@ namespace {
 
 // Keys and fixed texts are trusted, and written as they are. Only text() escapes.
 // Each value ends with a comma, which close() overwrites: no state to keep.
+// RQ-WEB-001, DEC-WEB-003
 class JsonWriter {
 public:
+	// RQ-WEB-001
 	explicit JsonWriter(std::size_t capacity) { buffer.reserve(capacity); }
 
+	// RQ-WEB-001
 	void open(char bracket) { buffer += bracket; }
+	// RQ-WEB-001
 	void open(std::string_view key, char bracket) { writeKey(key); buffer += bracket; }
+	// RQ-WEB-001
 	void close(char bracket) {
 		if (buffer.back() == ',') {
 			buffer.back() = bracket;
@@ -52,17 +59,21 @@ public:
 		buffer += ',';
 	}
 
+	// RQ-WEB-001
 	void number(int value) {
 		char digits[12];
 		const std::to_chars_result result = std::to_chars(digits, digits + sizeof(digits), value);
 		*result.ptr = ',';
 		buffer.append(digits, static_cast<std::size_t>(result.ptr - digits) + 1);
 	}
+	// RQ-WEB-001
 	void number(std::string_view key, int value) { writeKey(key); number(value); }
+	// RQ-WEB-001
 	void boolean(std::string_view key, bool value) { writeKey(key); buffer += value ? "true," : "false,"; }
 
 	// Names come from the file and may hold any byte. "<" could end the script of the
 	// page. Runs of plain characters are copied at once.
+	// RQ-WEB-002
 	void text(std::string_view value) {
 		static const char HEX[] = "0123456789abcdef";
 		buffer += '"';
@@ -80,9 +91,11 @@ public:
 		buffer.append(value.data() + start, value.size() - start);
 		buffer += "\",";
 	}
+	// RQ-WEB-002
 	void text(std::string_view key, std::string_view value) { writeKey(key); text(value); }
 
 	// The name of a code. The names of the lists hold nothing to escape.
+	// RQ-WEB-001
 	void code(std::string_view key, const std::vector<std::string>& names, int value) {
 		writeKey(key);
 		if (value >= 0 && static_cast<std::size_t>(value) < names.size()) {
@@ -95,6 +108,7 @@ public:
 		}
 	}
 
+	// RQ-WEB-001
 	void texts(std::string_view key, const std::vector<std::string>& values) {
 		open(key, '[');
 		for (const std::string& value : values) {
@@ -104,6 +118,7 @@ public:
 	}
 
 	// The names of the bits that are set, "names" going from bit 0
+	// RQ-WEB-001
 	template <std::size_t COUNT>
 	void bits(std::string_view key, int value, const std::string_view (&names)[COUNT]) {
 		open(key, '[');
@@ -118,12 +133,14 @@ public:
 	}
 
 	// The whole JSON, without its last comma
+	// RQ-WEB-001
 	std::string finish() {
 		buffer.pop_back();
 		return std::move(buffer);
 	}
 
 private:
+	// RQ-WEB-001
 	void writeKey(std::string_view key) {
 		buffer += '"';
 		buffer += key;
@@ -149,6 +166,7 @@ constexpr std::size_t MULTI_JSON_SIZE = 4500;
 // 2. PATCHES
 //============================================================================
 
+// RQ-WEB-001
 void writeSingle(JsonWriter& json, const SinglePatch& patch) {
 	json.open('{');
 	json.number("program", patch.program);
@@ -255,6 +273,7 @@ void writeSingle(JsonWriter& json, const SinglePatch& patch) {
 	json.close('}');
 }
 
+// RQ-WEB-001
 void writeSource(JsonWriter& json, const VoiceSource& source) {
 	std::string_view kind = "invalid";
 	switch (source.kind) {
@@ -269,6 +288,7 @@ void writeSource(JsonWriter& json, const VoiceSource& source) {
 	json.close('}');
 }
 
+// RQ-WEB-001
 void writeMulti(JsonWriter& json, const MultiPatch& patch) {
 	json.open('{');
 	json.number("program", patch.program);
@@ -348,6 +368,7 @@ void writeMulti(JsonWriter& json, const MultiPatch& patch) {
 
 }	// namespace
 
+// RQ-WEB-001, DEC-WEB-003
 std::string toJson(const SysExFile& file, const std::string& title) {
 	JsonWriter json(4096 + SINGLE_JSON_SIZE * file.singles.size() + MULTI_JSON_SIZE * file.multis.size());
 	json.open('{');
@@ -386,7 +407,9 @@ std::string toJson(const SysExFile& file, const std::string& title) {
 //============================================================================
 
 namespace {
+// RQ-WEB-003
 struct FileCloser {
+	// RQ-WEB-003
 	void operator()(std::FILE* file) const { std::fclose(file); }
 };
 typedef std::unique_ptr<std::FILE, FileCloser> FileHandle;
@@ -394,6 +417,7 @@ typedef std::unique_ptr<std::FILE, FileCloser> FileHandle;
 
 // The template is read in one block, then written in two around the JSON: the page
 // is never assembled in memory
+// RQ-WEB-003, DEC-WEB-001
 std::string writeHtml(const std::string& templateName, const std::string& pageName, const std::string& json) {
 	constexpr std::string_view MARK = "@PATCH_DATA@";
 

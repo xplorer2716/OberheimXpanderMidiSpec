@@ -37,6 +37,8 @@
 // - wrong modulation amount when quantized modulations were defined.
 // 1.0
 // - first release
+//
+// Implements FTR-CLI-001, FTR-WEB-001, FTR-CLN-001
 //============================================================================
 
 #include "HtmlExport.h"
@@ -80,6 +82,7 @@ static const char* const HELP =
 	"\n"
 	"https://github.com/xplorer2716/OberheimXpanderMidiSpec\n";
 
+// RQ-CLI-001, DEC-CLI-001
 struct Options {
 	std::string fileName;
 	bool showHelp = false;
@@ -95,6 +98,7 @@ struct Options {
 };
 
 // Reads a patch number, 0 to 999. Returns -1 if the text is not a number.
+// RQ-CLI-001
 static int parseNumber(const std::string& text) {
 	if (text.empty() || text.size() > 3) {
 		return -1;
@@ -109,6 +113,7 @@ static int parseNumber(const std::string& text) {
 
 // Fills the options from the command line. Returns an error, or an empty text if
 // everything is right.
+// RQ-CLI-001, DEC-CLI-001
 static std::string readOptions(int argc, char* argv[], Options& options) {
 	for (int i = 1; i < argc; i++) {	// argv[0] is the name of the program
 		const std::string argument = argv[i];
@@ -170,6 +175,7 @@ static std::string readOptions(int argc, char* argv[], Options& options) {
 
 // True if the output is a console that can show colours. They are refused if the
 // variable NO_COLOR is set, see https://no-color.org
+// RQ-CLI-004
 static bool canUseColours() {
 	const char* noColor = std::getenv("NO_COLOR");
 	if (noColor != nullptr && noColor[0] != '\0') {
@@ -192,6 +198,7 @@ static bool canUseColours() {
 }
 
 // Loads the whole file. Returns false if it cannot be opened.
+// RQ-CLI-005
 static bool loadFile(const std::string& fileName, std::vector<unsigned char>& bytes) {
 	std::ifstream stream(fileName, std::ios::binary);
 	if (!stream) {
@@ -205,6 +212,7 @@ static bool loadFile(const std::string& fileName, std::vector<unsigned char>& by
 }
 
 // The folder of this program, with its last separator. Empty if it is not known.
+// RQ-WEB-003
 static std::string programFolder(const char* firstArgument) {
 	std::string path = firstArgument;
 #ifdef _WIN32
@@ -218,11 +226,13 @@ static std::string programFolder(const char* firstArgument) {
 }
 
 // "folder/patches.syx" gives "patches.syx"
+// RQ-WEB-003
 static std::string withoutFolder(const std::string& fileName) {
 	return fileName.substr(fileName.find_last_of("/\\") + 1);
 }
 
 // "folder/patches.syx" gives "folder/patches"
+// RQ-WEB-003, RQ-CLN-001
 static std::string withoutExtension(const std::string& fileName) {
 	const std::size_t dot = fileName.rfind('.');
 	if (dot != std::string::npos && dot > fileName.size() - withoutFolder(fileName).size()) {
@@ -234,6 +244,7 @@ static std::string withoutExtension(const std::string& fileName) {
 // Writes the patches of the file, and nothing else, in a new file next to it.
 // Returns false if it fails. A file that is already there is never replaced: it
 // may be a backup.
+// RQ-CLN-001, RQ-CLN-003, RQ-CLN-004, RQ-CLN-005, RQ-CLN-006, RQ-CLN-007, DEC-CLN-002
 static bool makeCleanFile(const SysExFile& file, const std::string& fileName) {
 	// First, what will not be in the new file although it looks like a patch
 	for (const std::string& text : file.truncated) {
@@ -274,6 +285,7 @@ static bool makeCleanFile(const SysExFile& file, const std::string& fileName) {
 }
 
 // Writes the web page next to the file. Returns false if it fails.
+// RQ-WEB-003, RQ-WEB-004
 static bool makeHtmlPage(const SysExFile& file, const std::string& fileName, const std::string& folder) {
 	const std::string pageName = withoutExtension(fileName) + ".html";
 
@@ -291,6 +303,7 @@ static bool makeHtmlPage(const SysExFile& file, const std::string& fileName, con
 	return true;
 }
 
+// RQ-CLI-002
 static void showAllPatches(const Output& output, const SysExFile& file) {
 	for (const MultiPatch& multi : file.multis) {
 		printMulti(output, multi, file);
@@ -303,6 +316,7 @@ static void showAllPatches(const Output& output, const SysExFile& file) {
 
 // Shows the patches given with --multi and --single. Returns false if one of them
 // is not in the file.
+// RQ-CLI-003
 static bool showChosenPatches(const Output& output, const SysExFile& file, const Options& options) {
 	bool areAllFound = true;
 
@@ -347,6 +361,7 @@ static bool showChosenPatches(const Output& output, const SysExFile& file, const
 	return areAllFound;
 }
 
+// RQ-CLI-002, RQ-CLI-005, RQ-CLI-006, RQ-CLI-007, DEC-CLI-002
 int main(int argc, char* argv[]) {
 	Options options;
 	const std::string error = readOptions(argc, argv, options);

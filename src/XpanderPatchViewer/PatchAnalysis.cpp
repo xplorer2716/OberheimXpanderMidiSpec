@@ -15,10 +15,13 @@
 
 //============================================================================
 // What a multi patch means: see PatchAnalysis.h
+//
+// Implements FTR-ANA-001
 //============================================================================
 
 #include "PatchAnalysis.h"
 
+// RQ-ANA-001, DEC-ANA-001
 std::vector<Part> findParts(const MultiPatch& multi) {
 	// In the dump, the sources are numbered in the order that we want: zones, CV
 	// inputs, MIDI channels. So try each number, and collect the voices that have it.
@@ -62,6 +65,7 @@ std::vector<Part> findParts(const MultiPatch& multi) {
 }
 
 // True if one MIDI channel can play both parts
+// RQ-ANA-002
 static bool shareChannel(const Part& first, const Part& second) {
 	if (first.channel == NO_CHANNEL || second.channel == NO_CHANNEL) {
 		return false;
@@ -72,6 +76,7 @@ static bool shareChannel(const Part& first, const Part& second) {
 	return first.channel == second.channel;
 }
 
+// RQ-ANA-002, DEC-ANA-001
 std::vector<Relation> findRelations(const std::vector<Part>& parts) {
 	std::vector<Relation> relations;
 	const int partCount = static_cast<int>(parts.size());
@@ -101,6 +106,7 @@ std::vector<Relation> findRelations(const std::vector<Part>& parts) {
 }
 
 // True if at least one voice of the multi patch uses this single patch
+// RQ-ANA-003
 static bool usesSingle(const MultiPatch& multi, int singleProgram) {
 	for (const MultiVoice& voice : multi.voices) {
 		if (voice.singlePatch == singleProgram) {
@@ -110,6 +116,7 @@ static bool usesSingle(const MultiPatch& multi, int singleProgram) {
 	return false;
 }
 
+// RQ-ANA-003, DEC-ANA-001
 std::vector<int> findMultisUsing(const SysExFile& file, int singleProgram) {
 	std::vector<int> programs;
 	for (const MultiPatch& multi : file.multis) {
