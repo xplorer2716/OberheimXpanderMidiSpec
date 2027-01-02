@@ -1,0 +1,60 @@
+# Publishes a release with the viewer and the PDF of the README.
+#
+# Actions > Release > Run workflow, on main. No version is typed: it is the date
+# of the commit, as in XplorerEditor. The tag is made at the same time.
+
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+    - name: A release is made from main only
+      run: |
+        if [ "$GITHUB_REF" != refs/heads/main ]; then
+          echo "::error::choose the branch main, not $GITHUB_REF_NAME"
+          exit 1
+        fi
+
+  build:
+    needs: check
+    uses: ./.github/workflows/build.yml
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0    # the notes list the commits since the last tag
+
+    - uses: actions/download-artifact@v4
+      with:
+        name: release-files
+        path: dist
+
+    - name: Publish the release
+      env:
+        GH_TOKEN: ${{ github.token }}
+        VERSION: ${{ needs.build.outputs.version }}
+      run: |
+        if gh release view "$VERSION" >/dev/null 2>&1; then
+          echo "::error::this commit is already released as $VERSION"
+          exit 1
+        fi
+        {
+          previous="$(git describe --tags --abbrev=0 2>/dev/null || true)"
+          echo "## Changes${previous:+ since $previous}"
+          echo
+          git log --no-merges --pretty='- %s (%h)' ${previous:+"$previous..HEAD"}
+          cat .github/release-notes.md
+        } > notes.md
+        gh release create "$VERSION" dist/* --target "$GITHUB_SHA" --latest --title "$VERSION" --notes-file notes.md
