@@ -130,6 +130,7 @@ A statement without any of these words comes from the earlier versions of this d
   - [Single patch](#single-patch)
   - [Multi patch of the Xpander](#multi-patch-of-the-xpander)
   - [Multi patch of the Matrix-12](#multi-patch-of-the-matrix-12)
+    - [Help wanted: a dump of a Matrix-12](#help-wanted-a-dump-of-a-matrix-12)
   - [Source code](#source-code)
   - [Demo application: XpanderPatchViewer](#demo-application-xpanderpatchviewer)
 - [DECIMAL/HEXADECIMAL/BINARY CONVERSION TABLE (unsigned values)](#decimalhexadecimalbinary-conversion-table-unsigned-values)
@@ -928,7 +929,20 @@ A multi patch that was never programmed may hold any value, out of these ranges 
 
 The source would be 0-5 for Zones 1 to 6 and 6-21 for MIDI channels 1 to 16. The order of the bits of the zone options is not known.
 
-If you own a Matrix-12, a dump of all its patches with what its screen shows for one multi patch would settle the question.
+### Help wanted: a dump of a Matrix-12
+
+If you own a Matrix-12, a dump of all its patches, with what its screen shows for one multi patch, would settle the question. Nothing is written in the synthesizer. The steps are *documented* in its owner's manual (first edition, P/N 950039, pages 65 and 66); they were not tried here.
+
+1. Connect the MIDI OUT of the Matrix-12 to the MIDI IN of the computer. On the computer, open a program that records system exclusive messages, such as MIDI-OX (Windows) or SysEx Librarian (macOS).
+2. Turn on system exclusive: press MASTER PAGE, then select MIDI, ENABLES and SYSTEMX. SYSTEMX must be underlined.
+3. Open the page that sends the patches: press MASTER PAGE, then select MIDI and SEND.
+4. Turn knob 4 fully counter-clockwise, until the destination patch is ALL. The upper display reads SEND ALL PATCHES TO MIDI.
+5. **Only now**, start the recording on the computer. With system exclusive on, each button and each knob also sends a message, which would be mixed with the patches.
+6. Press START. The display reads SENDING, for about 20 seconds. Do not touch the synthesizer.
+7. When the display is back to the list of the MIDI pages, stop the recording, and save it as a `.syx` file. The single patches alone make 39900 bytes: a smaller file is not complete.
+8. Choose one multi patch whose voices have different settings. Write down its number and its name, then what the screen shows: for each voice, the single patch, transpose, detune, volume, pan and source (VASSIGN); for each zone, the input, limits, mode and options; and the vibrato. Photos of the screen are fine.
+
+Then open an [issue](https://github.com/xplorer2716/OberheimXpanderMidiSpec/issues) with the `.syx` file, in a `.zip`, and these notes. Please say if the file comes directly from the synthesizer, and give its software version if you know it.
 
 ## Source code
 
