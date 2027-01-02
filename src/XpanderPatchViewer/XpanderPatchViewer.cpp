@@ -22,7 +22,9 @@
 // Latest version of this source code can be found here:
 // https://github.com/xplorer2716/OberheimXpanderMidiSpec
 //
-// CURRENT VERSION IS: 2.1
+// CURRENT VERSION IS: 2.2
+// 2.2
+// - option --clean: a copy of the file with the patches only
 // 2.1
 // - option --html: the patches as a web page
 // 2.0
@@ -71,6 +73,8 @@ static const char* const HELP =
 	"  --all           every patch in full, then the synthesis\n"
 	"  --html          a web page next to FILE, with the extension .html, then opens it (Windows\n"
 	"                  only, and not if the output goes to a file)\n"
+	"  --clean         a copy of FILE with its single and multi patches only, without the other\n"
+	"                  messages. It is next to FILE: backup.syx gives backup-clean.syx\n"
 	"  --no-color      no colours (also: NO_COLOR variable, or output to a file)\n"
 	"  --help          this text\n"
 	"\n"
@@ -83,6 +87,7 @@ struct Options {
 	bool showSummary = false;
 	bool showAll = false;
 	bool makeHtml = false;
+	bool makeClean = false;
 	std::vector<int> singles;	// numbers given with --single
 	std::vector<int> multis;	// numbers given with --multi
 	bool withSinglesOfMultis = true;
@@ -121,6 +126,9 @@ static std::string readOptions(int argc, char* argv[], Options& options) {
 		}
 		else if (argument == "--html") {
 			options.makeHtml = true;
+		}
+		else if (argument == "--clean") {
+			options.makeClean = true;
 		}
 		else if (argument == "--no-singles") {
 			options.withSinglesOfMultis = false;
@@ -214,14 +222,60 @@ static std::string withoutFolder(const std::string& fileName) {
 	return fileName.substr(fileName.find_last_of("/\\") + 1);
 }
 
+// "folder/patches.syx" gives "folder/patches"
+static std::string withoutExtension(const std::string& fileName) {
+	const std::size_t dot = fileName.rfind('.');
+	if (dot != std::string::npos && dot > fileName.size() - withoutFolder(fileName).size()) {
+		return fileName.substr(0, dot);
+	}
+	return fileName;
+}
+
+// Writes the patches of the file, and nothing else, in a new file next to it.
+// Returns false if it fails. A file that is already there is never replaced: it
+// may be a backup.
+static bool makeCleanFile(const SysExFile& file, const std::string& fileName) {
+	// First, what will not be in the new file although it looks like a patch
+	for (const std::string& text : file.truncated) {
+		std::fprintf(stderr, "Warning: left out, truncated: %s\n", text.c_str());
+	}
+	for (const UndecodedDump& dump : file.undecoded) {
+		std::fprintf(stderr, "Warning: left out, wrong size: %s\n", dump.description.c_str());
+	}
+	if (file.patchDumps.empty()) {
+		std::fprintf(stderr, "Error: no patch in this file, nothing to save.\n");
+		return false;
+	}
+
+	const std::string cleanName = withoutExtension(fileName) + "-clean.syx";
+	if (std::ifstream(cleanName)) {
+		std::fprintf(stderr, "Error: %s already exists.\n", cleanName.c_str());
+		return false;
+	}
+	std::ofstream stream(cleanName, std::ios::binary);
+	for (unsigned char byte : file.patchDumps) {
+		stream.put(static_cast<char>(byte));
+	}
+	stream.close();
+	if (!stream) {
+		std::fprintf(stderr, "Error: cannot write %s\n", cleanName.c_str());
+		return false;
+	}
+
+	std::printf("Clean file: %s\n", cleanName.c_str());
+	std::printf("Kept: %d single patches, %d multi patches, %d bytes of %d\n", static_cast<int>(file.singles.size()),
+		static_cast<int>(file.multis.size()), static_cast<int>(file.patchDumps.size()), file.byteCount);
+	std::printf("Removed: %d other Oberheim messages, %d of other makers, %d bytes outside of any message\n",
+		file.otherOberheimCount, file.otherMakerCount, file.strayByteCount);
+	if (file.missingEndCount > 0) {
+		std::printf("Repaired: %d patches without their last byte F7\n", file.missingEndCount);
+	}
+	return true;
+}
+
 // Writes the web page next to the file. Returns false if it fails.
 static bool makeHtmlPage(const SysExFile& file, const std::string& fileName, const std::string& folder) {
-	std::string pageName = fileName;
-	const std::size_t dot = pageName.rfind('.');
-	if (dot != std::string::npos && dot > fileName.size() - withoutFolder(fileName).size()) {
-		pageName = pageName.substr(0, dot);
-	}
-	pageName += ".html";
+	const std::string pageName = withoutExtension(fileName) + ".html";
 
 	const std::string error = writeHtml(folder + "report.html", pageName, toJson(file, withoutFolder(fileName)));
 	if (!error.empty()) {
@@ -316,6 +370,13 @@ int main(int argc, char* argv[]) {
 	output.file = stdout;
 	output.useColours = options.useColours && canUseColours();
 	std::printf("Oberheim Xpander / Matrix-12 patch viewer: %s\n", options.fileName.c_str());
+
+	if (options.makeClean) {
+		if (makeCleanFile(file, options.fileName)) {
+			return EXIT_SUCCESS;
+		}
+		return EXIT_FAILURE;
+	}
 
 	if (options.makeHtml) {
 		if (makeHtmlPage(file, options.fileName, programFolder(argv[0]))) {
