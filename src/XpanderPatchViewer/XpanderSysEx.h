@@ -32,8 +32,8 @@
 //
 // CURRENT VERSION IS: 2.1
 // 2.1
-// - Matrix-12 multi patches have 118 values, not 106: they hold the single
-//   patch of each voice
+// - Matrix-12 multi patches: the ASSUMED layout has 118 values instead of 106,
+//   with the single patch of each voice, as in one file of unknown origin
 // 2.0
 // - multi patches: Xpander (layout measured on one instrument) and
 //   Matrix-12 (layout ASSUMED, never checked against a real dump)
@@ -65,7 +65,7 @@
 
 const int SINGLE_VALUE_COUNT = 196;			// 399 bytes in all
 const int XPANDER_MULTI_VALUE_COUNT = 58;	// 123 bytes in all
-const int MATRIX12_MULTI_VALUE_COUNT = 118;	// 243 bytes in all
+const int MATRIX12_MULTI_VALUE_COUNT = 118;	// 243 bytes in all, ASSUMED
 
 //============================================================================
 // NAMES OF THE VALUES

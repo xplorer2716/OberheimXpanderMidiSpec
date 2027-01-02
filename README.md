@@ -32,7 +32,7 @@ A statement without any of these words comes from the earlier versions of this d
 
 | Date | Change |
 | --- | --- |
-| 01/02/2027 | Multi patch of the Matrix-12: 243 bytes, not 219. It holds the single patch of each voice ([layout](#multi-patch-of-the-matrix-12), not checked on an instrument). Order of the patches in a full dump: no longer given as ascending. Viewer 2.1: option `--html`, which makes a web page. |
+| 01/02/2027 | Multi patch of the Matrix-12: the [assumed layout](#multi-patch-of-the-matrix-12) now has the single patch of each voice, 243 bytes instead of 219. It comes from one file of unknown origin and is not confirmed: neither size was checked on an instrument. Order of the patches in a full dump: no longer given as ascending. Viewer 2.1: option `--html`, which makes a web page. |
 | 01/01/2027 | Multi patches of the Xpander, measured on one instrument: [bulk data format](#multi-patch-of-the-xpander), [messages and delays](#multi-mode-messages-and-delays). Corrections:<br>- the multi patch structure of the Xpander was wrong: it has no detune, and it holds the single patch of each voice and the name;<br>- page 105 is also sent by the Xpander, page 18 is 12H (not 2H);<br>- ECHO also concerns system exclusive messages.<br>Layout tables of the single patch and of the assumed Matrix-12 multi patch. Viewer 2.0, renamed `XpanderPatchViewer` (formerly `XpanderSinglePatchViewer`): multi patches, synthesis, new display. |
 | 09/05/2026 | Corrected the Up/Down (0EH) data byte: documented as a bit field, actually two discrete byte values (04H/08H) per the Xplorer reference implementation. |
 | 09/04/2026 | Convert to Markdown format |
@@ -915,7 +915,7 @@ A multi patch that was never programmed may hold any value, out of these ranges 
 
 ## Multi patch of the Matrix-12
 
-**Assumed, never checked on an instrument.** Only the device number is *documented*: `F0 10 04 01 01 <program> <236 bytes> F7`: 243 bytes, 118 values. Values 0 to 97 come from an untested structure of the original comments. That structure had no single patches; their place, and the place of the name, were read in a single `.syx` file of unknown origin, which holds other messages besides the patches. The values of its 100 multi patches all stay within the ranges of this table, but no setting was changed on a Matrix-12 to confirm the meaning of a value.
+**Assumed, never checked on an instrument.** Only the device number is *documented*: `F0 10 04 01 01 <program> <data> F7`. The size, 243 bytes or 118 values, is the one of the file described below, and may be wrong. Values 0 to 97 come from an untested structure of the original comments. That structure had no single patches; their place, and the place of the name, were read in a single `.syx` file of unknown origin, which holds other messages besides the patches. The values of its 100 multi patches all stay within the ranges of this table, but no setting was changed on a Matrix-12 to confirm the meaning of a value.
 
 | Values | Content |
 | --- | --- |
