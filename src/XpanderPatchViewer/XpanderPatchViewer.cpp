@@ -22,7 +22,9 @@
 // Latest version of this source code can be found here:
 // https://github.com/xplorer2716/OberheimXpanderMidiSpec
 //
-// CURRENT VERSION IS: 2.1
+// CURRENT VERSION IS: 2.2
+// 2.2
+// - option --clean: a copy of the file with the patches only
 // 2.1
 // - option --html: the patches as a web page
 // 2.0
@@ -35,6 +37,8 @@
 // - wrong modulation amount when quantized modulations were defined.
 // 1.0
 // - first release
+//
+// Implements FTR-CLI-001, FTR-WEB-001, FTR-CLN-001
 //============================================================================
 
 #include "HtmlExport.h"
@@ -71,11 +75,14 @@ static const char* const HELP =
 	"  --all           every patch in full, then the synthesis\n"
 	"  --html          a web page next to FILE, with the extension .html, then opens it (Windows\n"
 	"                  only, and not if the output goes to a file)\n"
+	"  --clean         a copy of FILE with its single and multi patches only, without the other\n"
+	"                  messages. It is next to FILE: backup.syx gives backup-clean.syx\n"
 	"  --no-color      no colours (also: NO_COLOR variable, or output to a file)\n"
 	"  --help          this text\n"
 	"\n"
 	"https://github.com/xplorer2716/OberheimXpanderMidiSpec\n";
 
+// RQ-CLI-001, DEC-CLI-001
 struct Options {
 	std::string fileName;
 	bool showHelp = false;
@@ -83,6 +90,7 @@ struct Options {
 	bool showSummary = false;
 	bool showAll = false;
 	bool makeHtml = false;
+	bool makeClean = false;
 	std::vector<int> singles;	// numbers given with --single
 	std::vector<int> multis;	// numbers given with --multi
 	bool withSinglesOfMultis = true;
@@ -90,6 +98,7 @@ struct Options {
 };
 
 // Reads a patch number, 0 to 999. Returns -1 if the text is not a number.
+// RQ-CLI-001
 static int parseNumber(const std::string& text) {
 	if (text.empty() || text.size() > 3) {
 		return -1;
@@ -104,6 +113,7 @@ static int parseNumber(const std::string& text) {
 
 // Fills the options from the command line. Returns an error, or an empty text if
 // everything is right.
+// RQ-CLI-001, DEC-CLI-001
 static std::string readOptions(int argc, char* argv[], Options& options) {
 	for (int i = 1; i < argc; i++) {	// argv[0] is the name of the program
 		const std::string argument = argv[i];
@@ -121,6 +131,9 @@ static std::string readOptions(int argc, char* argv[], Options& options) {
 		}
 		else if (argument == "--html") {
 			options.makeHtml = true;
+		}
+		else if (argument == "--clean") {
+			options.makeClean = true;
 		}
 		else if (argument == "--no-singles") {
 			options.withSinglesOfMultis = false;
@@ -162,6 +175,7 @@ static std::string readOptions(int argc, char* argv[], Options& options) {
 
 // True if the output is a console that can show colours. They are refused if the
 // variable NO_COLOR is set, see https://no-color.org
+// RQ-CLI-004
 static bool canUseColours() {
 	const char* noColor = std::getenv("NO_COLOR");
 	if (noColor != nullptr && noColor[0] != '\0') {
@@ -184,6 +198,7 @@ static bool canUseColours() {
 }
 
 // Loads the whole file. Returns false if it cannot be opened.
+// RQ-CLI-005
 static bool loadFile(const std::string& fileName, std::vector<unsigned char>& bytes) {
 	std::ifstream stream(fileName, std::ios::binary);
 	if (!stream) {
@@ -197,6 +212,7 @@ static bool loadFile(const std::string& fileName, std::vector<unsigned char>& by
 }
 
 // The folder of this program, with its last separator. Empty if it is not known.
+// RQ-WEB-003
 static std::string programFolder(const char* firstArgument) {
 	std::string path = firstArgument;
 #ifdef _WIN32
@@ -210,18 +226,68 @@ static std::string programFolder(const char* firstArgument) {
 }
 
 // "folder/patches.syx" gives "patches.syx"
+// RQ-WEB-003
 static std::string withoutFolder(const std::string& fileName) {
 	return fileName.substr(fileName.find_last_of("/\\") + 1);
 }
 
-// Writes the web page next to the file. Returns false if it fails.
-static bool makeHtmlPage(const SysExFile& file, const std::string& fileName, const std::string& folder) {
-	std::string pageName = fileName;
-	const std::size_t dot = pageName.rfind('.');
+// "folder/patches.syx" gives "folder/patches"
+// RQ-WEB-003, RQ-CLN-001
+static std::string withoutExtension(const std::string& fileName) {
+	const std::size_t dot = fileName.rfind('.');
 	if (dot != std::string::npos && dot > fileName.size() - withoutFolder(fileName).size()) {
-		pageName = pageName.substr(0, dot);
+		return fileName.substr(0, dot);
 	}
-	pageName += ".html";
+	return fileName;
+}
+
+// Writes the patches of the file, and nothing else, in a new file next to it.
+// Returns false if it fails. A file that is already there is never replaced: it
+// may be a backup.
+// RQ-CLN-001, RQ-CLN-003, RQ-CLN-004, RQ-CLN-005, RQ-CLN-006, RQ-CLN-007, DEC-CLN-002
+static bool makeCleanFile(const SysExFile& file, const std::string& fileName) {
+	// First, what will not be in the new file although it looks like a patch
+	for (const std::string& text : file.truncated) {
+		std::fprintf(stderr, "Warning: left out, truncated: %s\n", text.c_str());
+	}
+	for (const UndecodedDump& dump : file.undecoded) {
+		std::fprintf(stderr, "Warning: left out, wrong size: %s\n", dump.description.c_str());
+	}
+	if (file.patchDumps.empty()) {
+		std::fprintf(stderr, "Error: no patch in this file, nothing to save.\n");
+		return false;
+	}
+
+	const std::string cleanName = withoutExtension(fileName) + "-clean.syx";
+	if (std::ifstream(cleanName)) {
+		std::fprintf(stderr, "Error: %s already exists.\n", cleanName.c_str());
+		return false;
+	}
+	std::ofstream stream(cleanName, std::ios::binary);
+	for (unsigned char byte : file.patchDumps) {
+		stream.put(static_cast<char>(byte));
+	}
+	stream.close();
+	if (!stream) {
+		std::fprintf(stderr, "Error: cannot write %s\n", cleanName.c_str());
+		return false;
+	}
+
+	std::printf("Clean file: %s\n", cleanName.c_str());
+	std::printf("Kept: %d single patches, %d multi patches, %d bytes of %d\n", static_cast<int>(file.singles.size()),
+		static_cast<int>(file.multis.size()), static_cast<int>(file.patchDumps.size()), file.byteCount);
+	std::printf("Removed: %d other Oberheim messages, %d of other makers, %d bytes outside of any message\n",
+		file.otherOberheimCount, file.otherMakerCount, file.strayByteCount);
+	if (file.missingEndCount > 0) {
+		std::printf("Repaired: %d patches without their last byte F7\n", file.missingEndCount);
+	}
+	return true;
+}
+
+// Writes the web page next to the file. Returns false if it fails.
+// RQ-WEB-003, RQ-WEB-004
+static bool makeHtmlPage(const SysExFile& file, const std::string& fileName, const std::string& folder) {
+	const std::string pageName = withoutExtension(fileName) + ".html";
 
 	const std::string error = writeHtml(folder + "report.html", pageName, toJson(file, withoutFolder(fileName)));
 	if (!error.empty()) {
@@ -237,6 +303,7 @@ static bool makeHtmlPage(const SysExFile& file, const std::string& fileName, con
 	return true;
 }
 
+// RQ-CLI-002
 static void showAllPatches(const Output& output, const SysExFile& file) {
 	for (const MultiPatch& multi : file.multis) {
 		printMulti(output, multi, file);
@@ -249,6 +316,7 @@ static void showAllPatches(const Output& output, const SysExFile& file) {
 
 // Shows the patches given with --multi and --single. Returns false if one of them
 // is not in the file.
+// RQ-CLI-003
 static bool showChosenPatches(const Output& output, const SysExFile& file, const Options& options) {
 	bool areAllFound = true;
 
@@ -293,6 +361,7 @@ static bool showChosenPatches(const Output& output, const SysExFile& file, const
 	return areAllFound;
 }
 
+// RQ-CLI-002, RQ-CLI-005, RQ-CLI-006, RQ-CLI-007, DEC-CLI-002
 int main(int argc, char* argv[]) {
 	Options options;
 	const std::string error = readOptions(argc, argv, options);
@@ -316,6 +385,13 @@ int main(int argc, char* argv[]) {
 	output.file = stdout;
 	output.useColours = options.useColours && canUseColours();
 	std::printf("Oberheim Xpander / Matrix-12 patch viewer: %s\n", options.fileName.c_str());
+
+	if (options.makeClean) {
+		if (makeCleanFile(file, options.fileName)) {
+			return EXIT_SUCCESS;
+		}
+		return EXIT_FAILURE;
+	}
 
 	if (options.makeHtml) {
 		if (makeHtmlPage(file, options.fileName, programFolder(argv[0]))) {

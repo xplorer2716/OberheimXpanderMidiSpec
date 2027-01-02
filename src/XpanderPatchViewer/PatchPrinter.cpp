@@ -18,6 +18,8 @@
 //
 // The tables use fprintf(). Reminder: %4d is a number on 4 columns, %-10s is a
 // text on 10 columns, aligned on the left.
+//
+// Implements FTR-CON-001
 //============================================================================
 
 #include "PatchPrinter.h"
@@ -33,6 +35,7 @@ static const int HIGHEST_PROGRAM = 127;
 
 // A name comes from the file and may hold any byte. Some bytes are commands for
 // the console (colours, erase...): replace them by a dot.
+// RQ-CON-006
 static std::string readable(const std::string& name) {
 	std::string text;
 	for (char character : name) {
@@ -47,6 +50,7 @@ static std::string readable(const std::string& name) {
 }
 
 // Adds a word, after a space if the text has already some
+// RQ-CON-009
 static void addWord(std::string& text, const std::string& word) {
 	if (!text.empty()) {
 		text += " ";
@@ -55,6 +59,7 @@ static void addWord(std::string& text, const std::string& word) {
 }
 
 // A number, after a question mark if it is out of its limits
+// RQ-CON-007
 static std::string checkedNumber(int value, int lowest, int highest) {
 	if (value < lowest || value > highest) {
 		return "?" + std::to_string(value);
@@ -63,6 +68,7 @@ static std::string checkedNumber(int value, int lowest, int highest) {
 }
 
 // The same with the sign: "+12", "-3", "0"
+// RQ-CON-001, RQ-CON-007
 static std::string checkedSigned(int value, int lowest, int highest) {
 	const std::string text = checkedNumber(value, lowest, highest);
 	if (value > 0 && value <= highest) {
@@ -73,6 +79,7 @@ static std::string checkedSigned(int value, int lowest, int highest) {
 
 // "60 (C4)". The MIDI specification gives no octave number. Here the note 60,
 // middle C, is C4. Other programs call it C3.
+// RQ-CON-002
 static std::string noteName(int note) {
 	static const std::vector<std::string> names = {
 		"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
@@ -83,6 +90,7 @@ static std::string noteName(int note) {
 	return std::to_string(note) + " (" + names[note % 12] + std::to_string(octave) + ")";
 }
 
+// RQ-CON-002
 static std::string noteRange(int lowNote, int highNote) {
 	if (lowNote == 0 && highNote == NOTE_MAX) {
 		return "all notes";
@@ -90,6 +98,7 @@ static std::string noteRange(int lowNote, int highNote) {
 	return "notes " + noteName(lowNote) + " to " + noteName(highNote);
 }
 
+// RQ-CON-002
 static std::string synthName(Synth synth) {
 	if (synth == Synth::Matrix12) {
 		return "Matrix-12";
@@ -97,6 +106,7 @@ static std::string synthName(Synth synth) {
 	return "Xpander";
 }
 
+// RQ-CON-002
 static std::string sourceName(const VoiceSource& source) {
 	const std::string number = std::to_string(source.number);
 	if (source.kind == SourceKind::Zone) {
@@ -111,6 +121,7 @@ static std::string sourceName(const VoiceSource& source) {
 	return "?" + number;
 }
 
+// RQ-CON-002
 static std::string zoneInputName(int input) {
 	if (input == ZONE_INPUT_OMNI) {
 		return "OMNI";
@@ -121,6 +132,7 @@ static std::string zoneInputName(int input) {
 	return "MIDI ch " + std::to_string(input + 1);
 }
 
+// RQ-CON-002
 static std::string panName(int pan, Synth synth) {
 	if (pan == PAN_OUT_OF_MIX && synth == Synth::Xpander) {
 		return "DIR (own output)";
@@ -131,6 +143,7 @@ static std::string panName(int pan, Synth synth) {
 	return nameOf(PAN_POSITIONS, pan);
 }
 
+// RQ-CON-001
 static std::string followNames(int bits) {
 	std::string text;
 	if ((bits & FOLLOW_KEYBOARD) != 0) { addWord(text, "KEYBD"); }
@@ -141,6 +154,7 @@ static std::string followNames(int bits) {
 	return text;
 }
 
+// RQ-CON-001
 static std::string vcoWaveNames(int bits) {
 	std::string text;
 	if ((bits & VCO_TRIANGLE) != 0) { addWord(text, "TRI"); }
@@ -152,6 +166,7 @@ static std::string vcoWaveNames(int bits) {
 	return text;
 }
 
+// RQ-CON-001
 static std::string lagModeNames(int bits) {
 	std::string text = "LINEAR";
 	if ((bits & LAG_EXPO) != 0) { text = "EXPO"; }
@@ -160,6 +175,7 @@ static std::string lagModeNames(int bits) {
 	return text;
 }
 
+// RQ-CON-001
 static std::string envelopeModeNames(const Envelope& envelope) {
 	std::string text = "SINGLE";
 	if ((envelope.flags & ENVELOPE_MULTI) != 0) { text = "MULTI"; }
@@ -174,6 +190,7 @@ static std::string envelopeModeNames(const Envelope& envelope) {
 	return text;
 }
 
+// RQ-CON-001
 static std::string rampModeNames(const Ramp& ramp) {
 	std::string text = "SINGLE";
 	if ((ramp.flags & RAMP_MULTI) != 0) { text = "MULTI"; }
@@ -186,6 +203,7 @@ static std::string rampModeNames(const Ramp& ramp) {
 }
 
 // "1 2 3"
+// RQ-CON-002
 static std::string voiceNumbers(const std::vector<int>& voices) {
 	std::string text;
 	for (int voice : voices) {
@@ -195,6 +213,7 @@ static std::string voiceNumbers(const std::vector<int>& voices) {
 }
 
 // "S07": a letter (S or M) and the program number on two digits
+// RQ-CON-003
 static std::string programName(const std::string& letter, int program) {
 	std::string number = std::to_string(program);
 	if (program < 10) {
@@ -204,6 +223,7 @@ static std::string programName(const std::string& letter, int program) {
 }
 
 // Program numbers in order, the runs being shortened: "S00-S02 S05 S07-S99"
+// RQ-CON-003, RQ-CON-004
 static std::string programNames(const std::string& letter, const std::vector<int>& programs) {
 	// One box for each number. The extra one, always false, ends the last run.
 	std::vector<bool> isPresent(HIGHEST_PROGRAM + 2, false);
@@ -233,6 +253,7 @@ static std::string programNames(const std::string& letter, const std::vector<int
 }
 
 // "VCF mode 31, LFO1 wave 7"
+// RQ-CON-007
 static std::string problemList(const std::vector<std::string>& problems) {
 	std::string text;
 	for (const std::string& problem : problems) {
@@ -250,6 +271,7 @@ static std::string problemList(const std::vector<std::string>& problems) {
 
 // Colours are sent to the console as an "escape sequence": ESC [ number m.
 // 0 comes back to the normal colour.
+// RQ-CON-008, DEC-CON-002
 static void printColoured(const Output& output, const char* colour, const std::string& text) {
 	if (output.useColours) {
 		std::fprintf(output.file, "\x1b[%sm%s\x1b[0m", colour, text.c_str());
@@ -260,6 +282,7 @@ static void printColoured(const Output& output, const char* colour, const std::s
 }
 
 // "== TITLE ======================="
+// RQ-CON-008, RQ-CON-009
 static void printTitle(const Output& output, const std::string& title) {
 	std::string line = "== " + title + " ";
 	while (line.size() < DISPLAY_WIDTH) {
@@ -272,6 +295,7 @@ static void printTitle(const Output& output, const std::string& title) {
 
 // Text after a label, cut between two words where the line is full. The next
 // lines start with "nextLabel", as long as the first label.
+// RQ-CON-009
 static void printWrapped(const Output& output, const char* colour, const std::string& label,
 						 const std::string& nextLabel, const std::string& text) {
 	std::string line;
@@ -297,6 +321,7 @@ static void printWrapped(const Output& output, const char* colour, const std::st
 	std::fprintf(output.file, "%s\n", line.c_str());
 }
 
+// RQ-CON-008, RQ-CON-009
 static void printField(const Output& output, const std::string& name, const std::string& text) {
 	std::string label = "  " + name;
 	while (label.size() < 18) {
@@ -305,6 +330,7 @@ static void printField(const Output& output, const std::string& name, const std:
 	printWrapped(output, "36", label, std::string(18, ' '), text);
 }
 
+// RQ-CON-007, RQ-CON-008
 static void printWarning(const Output& output, const std::string& text) {
 	printWrapped(output, "33", "  ! ", "  ! ", text);	// 33: yellow
 }
@@ -313,6 +339,7 @@ static void printWarning(const Output& output, const std::string& text) {
 // 3. ONE SINGLE PATCH
 //============================================================================
 
+// RQ-CON-001
 static void printModulations(const Output& output, const SinglePatch& patch) {
 	int usedCount = 0;
 	for (const Modulation& modulation : patch.modulations) {
@@ -344,6 +371,7 @@ static void printModulations(const Output& output, const SinglePatch& patch) {
 	}
 }
 
+// RQ-CON-001, DEC-CON-001
 void printSingle(const Output& output, const SinglePatch& patch) {
 	std::FILE* file = output.file;
 	printTitle(output, "SINGLE " + programName("", patch.program) + " \"" + readable(patch.name)
@@ -418,6 +446,7 @@ void printSingle(const Output& output, const SinglePatch& patch) {
 //============================================================================
 
 // "22 "STRINGS"", with the name if the file holds this single patch
+// RQ-CON-002
 static std::string singleOfVoice(const MultiVoice& voice, const SysExFile& file) {
 	if (voice.singlePatch > PROGRAM_MAX) {
 		return "?" + std::to_string(voice.singlePatch);
@@ -429,6 +458,7 @@ static std::string singleOfVoice(const MultiVoice& voice, const SysExFile& file)
 	return programName("", voice.singlePatch) + " \"" + readable(single->name) + "\"";
 }
 
+// RQ-CON-002
 static void printVoices(const Output& output, const MultiPatch& multi, const SysExFile& file) {
 	const bool isMatrix12 = multi.synth == Synth::Matrix12;
 	std::fprintf(output.file, "  VOICE  SINGLE PATCH          PLAYED BY    TRANSPOSE  %sVOLUME  PAN\n",
@@ -447,6 +477,7 @@ static void printVoices(const Output& output, const MultiPatch& multi, const Sys
 }
 
 // The numbers of the voices played by a zone. Empty if the zone plays nothing.
+// RQ-CON-002
 static std::vector<int> voicesOfZone(const MultiPatch& multi, int zoneNumber) {
 	std::vector<int> voices;
 	int voiceNumber = 1;
@@ -459,6 +490,7 @@ static std::vector<int> voicesOfZone(const MultiPatch& multi, int zoneNumber) {
 	return voices;
 }
 
+// RQ-CON-002
 static void printZones(const Output& output, const MultiPatch& multi) {
 	const bool isMatrix12 = multi.synth == Synth::Matrix12;
 	std::fprintf(output.file, "  ZONE   INPUT        LOW NOTE    HIGH NOTE   MODE       %sVOICES\n",
@@ -480,6 +512,7 @@ static void printZones(const Output& output, const MultiPatch& multi) {
 }
 
 // " (moved by LEV2, amount 20)", or nothing if the source is OFF
+// RQ-CON-002
 static std::string vibratoModulation(int source, int amount) {
 	if (source == 0) {
 		return "";
@@ -487,6 +520,7 @@ static std::string vibratoModulation(int source, int amount) {
 	return " (moved by " + nameOf(VIBRATO_SOURCES, source) + ", amount " + checkedNumber(amount, 0, LEVEL_MAX) + ")";
 }
 
+// RQ-CON-002
 static void printVibrato(const Output& output, const Vibrato& vibrato) {
 	std::string lag = checkedNumber(vibrato.lag, 0, 1);
 	if (vibrato.lag == 0) { lag = "off"; }
@@ -500,6 +534,7 @@ static void printVibrato(const Output& output, const Vibrato& vibrato) {
 }
 
 // The multi patch in words: who plays what, then the layers and the splits
+// RQ-CON-002
 static void printInShort(const Output& output, const MultiPatch& multi) {
 	std::fprintf(output.file, "  IN SHORT\n");
 	const std::vector<Part> parts = findParts(multi);
@@ -536,6 +571,7 @@ static void printInShort(const Output& output, const MultiPatch& multi) {
 	}
 }
 
+// RQ-CON-002, DEC-CON-001, DEC-SYX-004
 void printMulti(const Output& output, const MultiPatch& multi, const SysExFile& file) {
 	printTitle(output, "MULTI " + programName("", multi.program) + " \"" + readable(multi.name) + "\" for "
 		+ synthName(multi.synth));
@@ -564,6 +600,7 @@ void printMulti(const Output& output, const MultiPatch& multi, const SysExFile& 
 // 5. LIST
 //============================================================================
 
+// RQ-CON-003
 static void printSingleList(const Output& output, const SysExFile& file) {
 	printTitle(output, "SINGLE PATCHES (" + std::to_string(file.singles.size()) + ")");
 	// A file may hold its patches in any order: show them by number, 7 on a line
@@ -587,6 +624,7 @@ static void printSingleList(const Output& output, const SysExFile& file) {
 }
 
 // One line: number, name, synthesizer, single patch of each voice
+// RQ-CON-003
 static void printMultiLine(const Output& output, const MultiPatch& multi) {
 	std::string singles;
 	for (const MultiVoice& voice : multi.voices) {
@@ -596,6 +634,7 @@ static void printMultiLine(const Output& output, const MultiPatch& multi) {
 		readable(multi.name).c_str(), synthName(multi.synth).c_str(), singles.c_str());
 }
 
+// RQ-CON-003
 static void printMultiList(const Output& output, const SysExFile& file) {
 	printTitle(output, "MULTI PATCHES (" + std::to_string(file.multis.size()) + ")");
 	std::vector<int> notValid;
@@ -619,6 +658,7 @@ static void printMultiList(const Output& output, const SysExFile& file) {
 	}
 }
 
+// RQ-CON-003, DEC-CON-001
 void printList(const Output& output, const SysExFile& file) {
 	if (!file.singles.empty()) {
 		printSingleList(output, file);
@@ -633,6 +673,7 @@ void printList(const Output& output, const SysExFile& file) {
 //============================================================================
 
 // The values, 10 on a line, then the same as text: a name would be visible
+// RQ-CON-005, DEC-CON-001
 void printUndecoded(const Output& output, const SysExFile& file) {
 	for (const UndecodedDump& dump : file.undecoded) {
 		printTitle(output, "NOT DECODED");
@@ -660,6 +701,7 @@ void printUndecoded(const Output& output, const SysExFile& file) {
 
 // A single patch dump is the same for both synthesizers. Only the multi patches
 // tell where the file comes from.
+// RQ-CON-004
 static void printSynth(const Output& output, int xpanderCount, int matrix12Count) {
 	std::string text = "Xpander or Matrix-12: a single patch dump does not tell which";
 	if (xpanderCount > 0 && matrix12Count > 0) {
@@ -674,6 +716,7 @@ static void printSynth(const Output& output, int xpanderCount, int matrix12Count
 	printField(output, "Synthesizer", text);
 }
 
+// RQ-CON-004
 static void printMultiCounts(const Output& output, const SysExFile& file) {
 	int xpanderCount = 0;
 	int matrix12Count = 0;
@@ -714,6 +757,7 @@ static void printMultiCounts(const Output& output, const SysExFile& file) {
 	}
 }
 
+// RQ-CON-004
 static void printSingleCounts(const Output& output, const SysExFile& file) {
 	if (file.singles.empty()) {
 		return;
@@ -734,6 +778,7 @@ static void printSingleCounts(const Output& output, const SysExFile& file) {
 }
 
 // Which single patches the multi patches use
+// RQ-CON-004
 static void printSingleUses(const Output& output, const SysExFile& file) {
 	if (file.multis.empty()) {
 		return;
@@ -775,6 +820,7 @@ static void printSingleUses(const Output& output, const SysExFile& file) {
 }
 
 // What is not a patch, and what is damaged
+// RQ-CON-004
 static void printOtherMessages(const Output& output, const SysExFile& file) {
 	printField(output, "Skipped", "other Oberheim messages: " + std::to_string(file.otherOberheimCount)
 		+ ", other makers: " + std::to_string(file.otherMakerCount)
@@ -790,6 +836,7 @@ static void printOtherMessages(const Output& output, const SysExFile& file) {
 	}
 }
 
+// RQ-CON-004, DEC-CON-001
 void printSynthesis(const Output& output, const SysExFile& file) {
 	printTitle(output, "SYNTHESIS");
 	printField(output, "File", std::to_string(file.byteCount) + " bytes, system exclusive messages: "

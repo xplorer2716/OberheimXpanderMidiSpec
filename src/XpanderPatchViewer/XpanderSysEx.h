@@ -30,7 +30,9 @@
 // - a MULTI patch gives a single patch to each voice, and says which notes play
 //   which voice. It holds the numbers of the single patches, not their sound.
 //
-// CURRENT VERSION IS: 2.1
+// CURRENT VERSION IS: 2.2
+// 2.2
+// - option --clean: a copy of the file with the patches only
 // 2.1
 // - Matrix-12 multi patches: the ASSUMED layout has 118 values instead of 106,
 //   with the single patch of each voice, as in one file of unknown origin
@@ -350,6 +352,11 @@ struct SysExFile {
 	std::vector<SinglePatch> singles;	// in the order of the file
 	std::vector<MultiPatch> multis;
 	std::vector<UndecodedDump> undecoded;
+
+	// The dumps of "singles" and "multis" as they were received, one after the
+	// other, in the order of the file: a .syx file with the patches only
+	std::vector<unsigned char> patchDumps;
+
 	std::vector<std::string> truncated;	// messages cut before their end, as text
 	int missingEndCount = 0;			// patches decoded although their F7 is missing
 	int otherOberheimCount = 0;			// Oberheim messages that are not patches

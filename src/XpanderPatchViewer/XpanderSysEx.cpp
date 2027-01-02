@@ -37,16 +37,20 @@
 //   0D 00   value 4: 13 = 1 + 4 + 8, it follows keyboard, lever 1 and vibrato
 //   02 00   value 5: saw wave
 //   ... 196 values in all, then F7, end of the message.
+//
+// Implements FTR-SYX-001, FTR-CLN-001
 //============================================================================
 
 #include "XpanderSysEx.h"
 
 // Two functions used everywhere below
 
+// RQ-SYX-007
 static int sizeOf(const std::vector<std::string>& names) {
 	return static_cast<int>(names.size());
 }
 
+// RQ-SYX-007, RQ-CON-007
 std::string nameOf(const std::vector<std::string>& names, int code) {
 	if (code < 0 || code >= sizeOf(names)) {
 		return "?" + std::to_string(code);
@@ -65,6 +69,7 @@ std::string nameOf(const std::vector<std::string>& names, int code) {
 //   second byte: bit 7 of the value, in its bit 0
 // Examples: 2A 00 is 42. 7F 01 is 127 + 128 = 255.
 // The other bits of the second byte are sometimes set: they must be ignored.
+// RQ-SYX-003
 static int joinBytes(unsigned char first, unsigned char second) {
 	int value = first & 0x7F;
 	if ((second & 0x01) != 0) {
@@ -74,6 +79,7 @@ static int joinBytes(unsigned char first, unsigned char second) {
 }
 
 // The values of a dump, without its first 6 bytes (F0 to the program number)
+// RQ-SYX-003
 static std::vector<int> readValues(const std::vector<unsigned char>& message) {
 	std::vector<int> values;
 	for (std::size_t i = 6; i + 1 < message.size(); i = i + 2) {
@@ -84,6 +90,7 @@ static std::vector<int> readValues(const std::vector<unsigned char>& message) {
 
 // Negative numbers (detune, transpose) use the two's complement on 8 bits:
 // 255 is -1, 254 is -2, and so on. Example: -1 is 255, sent as 7F 01.
+// RQ-SYX-003
 static int toSigned(int value) {
 	if (value > 127) {
 		return value - 256;
@@ -92,6 +99,7 @@ static int toSigned(int value) {
 }
 
 // A name is 8 values, one ASCII code each
+// RQ-SYX-003
 static std::string readName(const std::vector<int>& values, int start) {
 	std::string name;
 	for (int i = 0; i < 8; i++) {
@@ -101,6 +109,7 @@ static std::string readName(const std::vector<int>& values, int start) {
 }
 
 // Adds a line to the problems if the value is out of its limits
+// RQ-SYX-007
 static void checkValue(std::vector<std::string>& problems, const std::string& what,
 					   int value, int lowest, int highest) {
 	if (value < lowest || value > highest) {
@@ -109,12 +118,14 @@ static void checkValue(std::vector<std::string>& problems, const std::string& wh
 }
 
 // The same for a code: it must be in its list of names
+// RQ-SYX-007
 static void checkCode(std::vector<std::string>& problems, const std::string& what,
 					  int value, const std::vector<std::string>& names) {
 	checkValue(problems, what, value, 0, sizeOf(names) - 1);
 }
 
 // The synthesizers only use the characters from space to underscore
+// RQ-SYX-007
 static void checkName(std::vector<std::string>& problems, const std::string& name) {
 	for (char character : name) {
 		if (character < ' ' || character > '_') {
@@ -139,6 +150,7 @@ static void checkName(std::vector<std::string>& problems, const std::string& nam
 //                         negative, 52, so -52; destination 46 (LAG_SPD)
 // A patch has always 20 modulations. Those that are not used hold codes that are
 // not in the lists.
+// RQ-SYX-004
 static Modulation decodeModulation(int source, int amount, int destination) {
 	Modulation modulation;
 	modulation.source = source;
@@ -154,6 +166,7 @@ static Modulation decodeModulation(int source, int amount, int destination) {
 
 // Looks for codes that mean nothing. Real patches have some, so this is not an
 // error: the patch is shown, with a question mark before these codes.
+// RQ-SYX-007, DEC-SYX-003
 static void checkSingle(SinglePatch& patch) {
 	std::vector<std::string>& problems = patch.problems;
 	checkCode(problems, "VCF mode", patch.vcf.mode, FILTER_MODES);
@@ -180,6 +193,7 @@ static void checkSingle(SinglePatch& patch) {
 // Reads the 196 values of a single patch. The caller has checked that there are
 // 196 of them. "start" is the number of the first value of each block, as in the
 // table of the README.
+// RQ-SYX-004, DEC-SYX-001
 static SinglePatch decodeSingle(int program, const std::vector<int>& values) {
 	SinglePatch patch;
 	patch.program = program;
@@ -272,6 +286,7 @@ static SinglePatch decodeSingle(int program, const std::vector<int>& values) {
 // What plays a voice is a single number. Its meaning depends on the synthesizer:
 //   Xpander:             0-2 zones 1-3, 3-8 CV inputs 1-6, 9-24 MIDI channels 1-16
 //   Matrix-12 (ASSUMED): 0-5 zones 1-6, 6-21 MIDI channels 1-16, no CV input
+// RQ-SYX-005, RQ-SYX-006
 static VoiceSource decodeSource(Synth synth, int value) {
 	int firstVoltage = 3;
 	int firstChannel = 9;
@@ -292,6 +307,7 @@ static VoiceSource decodeSource(Synth synth, int value) {
 }
 
 // The vibrato takes 8 values, in the same order for both synthesizers
+// RQ-SYX-005, RQ-SYX-006
 static Vibrato decodeVibrato(const std::vector<int>& values, int start) {
 	Vibrato vibrato;
 	vibrato.speed = values[start];
@@ -308,6 +324,7 @@ static Vibrato decodeVibrato(const std::vector<int>& values, int start) {
 // A multi patch that was never programmed holds any number: single patch 127,
 // zone limits in the wrong order... The synthesizer sends it all the same. Never
 // use one of these values before checking it.
+// RQ-SYX-007, DEC-SYX-003
 static void checkMulti(MultiPatch& multi) {
 	std::vector<std::string>& problems = multi.problems;
 	int number = 1;
@@ -357,6 +374,7 @@ static void checkMulti(MultiPatch& multi) {
 //                                              +1 +2 +3 -1 -2 -3
 //   0B 00  0C 00  0D 00  0E 00  0F 00  10 00   volume of voices 1 to 6:
 //                                              11 12 13 14 15 16
+// RQ-SYX-005, DEC-SYX-001
 static MultiPatch decodeXpanderMulti(int program, const std::vector<int>& values) {
 	MultiPatch multi;
 	multi.synth = Synth::Xpander;
@@ -398,6 +416,7 @@ static MultiPatch decodeXpanderMulti(int program, const std::vector<int>& values
 // Values 0 to 97 come from an untested structure of the original specification.
 // That structure did not have the single patches: their place, and the place of
 // the name, were read in the file.
+// RQ-SYX-006, DEC-SYX-004
 static MultiPatch decodeMatrix12Multi(int program, const std::vector<int>& values) {
 	MultiPatch multi;
 	multi.synth = Synth::Matrix12;
@@ -445,6 +464,7 @@ static MultiPatch decodeMatrix12Multi(int program, const std::vector<int>& value
 
 // A system exclusive message, from its F0 to its last data byte. The final F7 is
 // not kept, only the fact that it was there.
+// RQ-SYX-001
 struct Message {
 	int offset;		// place of the F0 in the file
 	std::vector<unsigned char> bytes;
@@ -454,6 +474,7 @@ struct Message {
 // Decides what a message is, by its first bytes, and stores the result in "file".
 // Nothing is decoded before the size is checked: thus the functions above never
 // read past the end of the values.
+// RQ-SYX-002, RQ-SYX-008, RQ-SYX-009, RQ-SYX-011, RQ-CLN-001, RQ-CLN-002, RQ-CLN-003, DEC-SYX-002, DEC-CLN-001
 static void decodeMessage(const Message& message, SysExFile& file) {
 	const std::vector<unsigned char>& bytes = message.bytes;
 	int length = static_cast<int>(bytes.size());
@@ -517,6 +538,8 @@ static void decodeMessage(const Message& message, SysExFile& file) {
 	if (!message.hasEnd) {
 		file.missingEndCount++;
 	}
+	file.patchDumps.insert(file.patchDumps.end(), bytes.begin(), bytes.end());
+	file.patchDumps.push_back(0xF7);	// "bytes" never has it
 	const std::vector<int> values = readValues(bytes);
 	if (valueCount == SINGLE_VALUE_COUNT) {
 		file.singles.push_back(decodeSingle(program, values));
@@ -532,6 +555,7 @@ static void decodeMessage(const Message& message, SysExFile& file) {
 // Cuts the file into messages: from F0 to F7. Two special cases:
 // - the bytes F8 to FF (clock...) may come in the middle of a message: skip them;
 // - any other byte above 7F means that the end of the message is missing.
+// RQ-SYX-001, RQ-SYX-011
 SysExFile decodeFile(const std::vector<unsigned char>& bytes) {
 	SysExFile file;
 	file.byteCount = static_cast<int>(bytes.size());
@@ -570,6 +594,7 @@ SysExFile decodeFile(const std::vector<unsigned char>& bytes) {
 	return file;
 }
 
+// RQ-SYX-010
 const SinglePatch* findSingle(const SysExFile& file, int program) {
 	const SinglePatch* found = nullptr;
 	for (const SinglePatch& single : file.singles) {

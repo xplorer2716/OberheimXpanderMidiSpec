@@ -988,10 +988,11 @@ XpanderPatchViewer FILE [options]
 | `--multi N` | multi patch `N` in full, then each single patch it uses. Can be given several times, and with `--single` |
 | `--no-singles` | with `--multi`: without the single patches it uses |
 | `--html` | makes a web page instead of the text (see below) |
+| `--clean` | saves a copy of the file with its single and multi patches only (see below) |
 | `--no-color` | no colours. They are also off if the variable `NO_COLOR` is set, or if the output goes to a file |
 | `--help` | the list of the options |
 
-If several options ask for different displays, only the first of this order counts: `--help`, `--html`, `--single` and `--multi`, `--all`, `--list`, `--summary`.
+If several options ask for different displays, only the first of this order counts: `--help`, `--clean`, `--html`, `--single` and `--multi`, `--all`, `--list`, `--summary`.
 
 ```text
 XpanderPatchViewer backup.syx                     the list and the synthesis
@@ -999,13 +1000,16 @@ XpanderPatchViewer backup.syx --single 47         single patch 47
 XpanderPatchViewer backup.syx --multi 1 --multi 2 --no-singles
 XpanderPatchViewer backup.syx --all > backup.txt  everything, in a text file
 XpanderPatchViewer backup.syx --html              the web page backup.html
+XpanderPatchViewer backup.syx --clean             the patches only, in backup-clean.syx
 ```
 
-The program returns 0, or 1 if an option is wrong, if the file cannot be read, if a patch asked for is not in it, if no patch could be decoded (except with `--html`), or if the web page cannot be written.
+The program returns 0, or 1 if an option is wrong, if the file cannot be read, if a patch asked for is not in it, if no patch could be decoded (except with `--html`), or if the web page or the clean file cannot be written.
 
 Without option, a file of a few patches is shown in full, a larger one as a list and a synthesis. The MIDI 1.0 specification calls note 60 the middle C and gives no octave number: the viewer shows the number, and names it C4, as in scientific pitch notation. Other programs, Xplorer among them, name it C3.
 
 A multi patch of a Matrix-12 is recognised by its device number and decoded with the assumed layout, under a warning. If its size is another one, its values are shown without decoding.
+
+`--clean` writes the new file in the folder of `FILE`, with `-clean` added to its name. A file that is already there is never replaced: the program stops with an error. The new file holds the program data dumps (command 01H) of the single and multi patches, unchanged and in the same order, and nothing else: the other messages, such as the page selects (0BH) and page edits (0AH) recorded while the panel was used, and the bytes outside of any message are removed. If only the final F7H of a patch is missing, it is added. A patch that is truncated, or whose size is not the known one, is left out with a warning.
 
 `--html` writes the page in the folder of `FILE`, with the same name and the extension `.html`. A page that is already there is replaced. On Windows, the page is then opened in the browser, unless the output of the program goes to a file. The program needs `report.html` in its own folder (see [Source code](#source-code)).
 

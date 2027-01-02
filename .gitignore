@@ -409,3 +409,4 @@ FodyWeavers.xsd
 
 # PDF of the README, made by docs/pdf/build_pdf.py
 /*.pdf
+agnos-process/_sessionstate/session.yaml
