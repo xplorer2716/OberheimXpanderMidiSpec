@@ -1,8 +1,5 @@
-# Builds and tests the viewer, and makes the PDF of the README.
-#
-# To publish a release: Actions > Build > Run workflow, on main. No version is
-# typed: it is the date of the commit, as in XplorerEditor. The release is then
-# created with its tag, the program and the PDF.
+# Builds and tests the viewer, and makes the PDF of the README. Publishes nothing:
+# see release.yml, which calls this workflow.
 
 name: Build
 
@@ -11,7 +8,11 @@ on:
     branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
-  workflow_dispatch:
+  workflow_call:
+    outputs:
+      version:
+        description: "Date of the commit, with -test out of main"
+        value: ${{ jobs.build.outputs.version }}
 
 permissions:
   contents: read
@@ -69,37 +70,3 @@ jobs:
         name: release-files
         path: dist/
         if-no-files-found: error
-
-  release:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-    - uses: actions/checkout@v4
-      with:
-        fetch-depth: 0    # the notes list the commits since the last tag
-
-    - uses: actions/download-artifact@v4
-      with:
-        name: release-files
-        path: dist
-
-    - name: Publish the release
-      env:
-        GH_TOKEN: ${{ github.token }}
-        VERSION: ${{ needs.build.outputs.version }}
-      run: |
-        if gh release view "$VERSION" >/dev/null 2>&1; then
-          echo "::error::this commit is already released as $VERSION"
-          exit 1
-        fi
-        {
-          previous="$(git describe --tags --abbrev=0 2>/dev/null || true)"
-          echo "## Changes${previous:+ since $previous}"
-          echo
-          git log --no-merges --pretty='- %s (%h)' ${previous:+"$previous..HEAD"}
-          cat .github/release-notes.md
-        } > notes.md
-        gh release create "$VERSION" dist/* --target "$GITHUB_SHA" --latest --title "$VERSION" --notes-file notes.md
